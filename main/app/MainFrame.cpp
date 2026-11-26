@@ -124,7 +124,8 @@ public:
         m_appName->SetForegroundColour(ui::kTitleText);
 
         // 原型 .doc .crumb{font-size:12.5px; color:var(--text-3)}
-        m_doc = new wxStaticText(this, wxID_ANY, "未命名 · main");
+        m_doc = new wxStaticText(this, wxID_ANY, "未命名 · main", wxDefaultPosition,
+                                 wxDefaultSize, wxST_ELLIPSIZE_END | wxST_NO_AUTORESIZE);
         m_doc->SetFont(ui::Font(ui::fontsize::kBody));
         m_doc->SetForegroundColour(ui::kTertiary);
 
@@ -147,16 +148,14 @@ public:
         m_dirty->SetText("未保存");
         m_dirty->Hide();
 
-        // 原型 .titlebar{gap:14px; padding:0 12px}，文档块在两侧留白之间居中。
+        // 工程名称占用剩余空间，窗口按钮保留在右侧。
         m_row = new wxBoxSizer(wxHORIZONTAL);
         m_row->AddSpacer(Dip(this, ui::space::kLg) * 2 + Dip(this, ui::space::kXxs));  // 左侧徽标位
-        m_row->AddStretchSpacer(1);
         m_row->Add(m_appName, 0, wxALIGN_CENTER_VERTICAL);
         m_row->AddSpacer(Dip(this, ui::space::kMd));
-        m_row->Add(m_doc, 0, wxALIGN_CENTER_VERTICAL);
+        m_row->Add(m_doc, 1, wxALIGN_CENTER_VERTICAL);
         m_row->AddSpacer(Dip(this, ui::space::kMd));
         m_row->Add(m_dirty, 0, wxALIGN_CENTER_VERTICAL);
-        m_row->AddStretchSpacer(1);
         m_row->Add(m_help, 0, wxALIGN_CENTER_VERTICAL);
         m_row->Add(MakeSeparator(this, Dip(this, 16)), 0,
                    wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, Dip(this, ui::space::kSm));
@@ -590,12 +589,12 @@ void MainFrame::SetupAuiLayout()
 
     // 顶部三行（原型 .titlebar / .menubar / .toolbar）：不可停靠 / 无边框，钉在顶端。
     // 走原生标题栏的平台没有 titlebar 面板，这里判空跳过即可。
-    int topPos = 0;
+    int topRow = 0;
     if (m_titleBar != nullptr)
     {
         m_aui.AddPane(m_titleBar, wxAuiPaneInfo()
                                       .Name("titlebar").CaptionVisible(false)
-                                      .Top().Layer(10).Position(topPos++)
+                                      .Top().Layer(10).Row(topRow++).Position(0)
                                       .Dockable(false).Movable(false).Floatable(false)
                                       .Gripper(false).CloseButton(false).PaneBorder(false)
                                       .MinSize(wxSize(-1, titleH))
@@ -607,7 +606,7 @@ void MainFrame::SetupAuiLayout()
     {
         m_aui.AddPane(m_menuBar, wxAuiPaneInfo()
                                      .Name("menubar").CaptionVisible(false)
-                                     .Top().Layer(10).Position(topPos++)
+                                     .Top().Layer(10).Row(topRow++).Position(0)
                                      .Dockable(false).Movable(false).Floatable(false)
                                      .Gripper(false).CloseButton(false).PaneBorder(false)
                                      .MinSize(wxSize(-1, menuH))
@@ -617,7 +616,7 @@ void MainFrame::SetupAuiLayout()
 
     m_aui.AddPane(m_toolBar, wxAuiPaneInfo()
                                  .Name("toolbar").CaptionVisible(false)
-                                 .Top().Layer(10).Position(topPos)
+                                 .Top().Layer(10).Row(topRow).Position(0)
                                  .Dockable(false).Movable(false).Floatable(false)
                                  .Gripper(false).CloseButton(false).PaneBorder(false)
                                  .MinSize(wxSize(-1, toolH))
