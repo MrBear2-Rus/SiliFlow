@@ -270,9 +270,10 @@ public:
             b->SetOnClick(
                 [this, b, menu]
                 {
-                    const wxPoint p = b->ClientToScreen(wxPoint(0, GetSize().y));
+                    const wxPoint belowButton(0, b->GetClientSize().y);
+                    const wxPoint menuAnchor = ScreenToClient(b->ClientToScreen(belowButton));
                     SetOpen(b);          // 展开态 = 强调色实心（原型 aria-expanded）
-                    PopupMenu(menu, p);
+                    PopupMenu(menu, menuAnchor);
                     SetOpen(nullptr);
                 });
         }
