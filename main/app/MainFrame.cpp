@@ -266,7 +266,8 @@ public:
         for (const auto& e : menus)
         {
             wxMenu* menu = e.second;
-            ui::Button* b = AddMenu(StripAmp(e.first), e.first);
+            const wxString label = StripAmp(e.first);
+            ui::Button* b = AddMenu(label, label);
             b->SetOnClick(
                 [this, b, menu]
                 {
