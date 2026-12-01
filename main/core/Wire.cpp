@@ -282,17 +282,16 @@ void Wire::Draw(wxGraphicsContext* gc, bool drawHandles, int handleRadius) const
 void Wire::DrawStyled(wxGraphicsContext* gc, bool isHovered, bool isSelected, bool drawHandles,
                       int handleRadius) const
 {
-    DrawStyled(gc, isHovered, isSelected, drawHandles, handleRadius, signal, strokeWidth);
+    const wxColour colour = signal == LogicSignal::Z ? palette::kWireIdle : LogicSignalColour(signal);
+    DrawStyled(gc, isHovered, isSelected, drawHandles, handleRadius, colour, strokeWidth);
 }
 
 void Wire::DrawStyled(wxGraphicsContext* gc, bool isHovered, bool isSelected, bool drawHandles,
-                      int handleRadius, LogicSignal effectiveSignal, int penWidth) const
+                      int handleRadius, const wxColour& baseColour, int penWidth) const
 {
     if (gc == nullptr || pts.size() < 2) return;
 
-    // 逻辑电平有意义时用「电平色」，未驱动（Z）时用常规导线色
-    wxColour color =
-        (effectiveSignal == LogicSignal::Z) ? palette::kWireIdle : LogicSignalColour(effectiveSignal);
+    wxColour color = baseColour;
     if (isHovered && !isSelected) color = palette::kWireHover;
     if (isSelected) color = palette::kWireSelect;
 

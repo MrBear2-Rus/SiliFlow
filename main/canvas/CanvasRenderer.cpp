@@ -166,6 +166,18 @@ void CanvasRenderer::DrawGrid(wxGraphicsContext* gc, const ViewInfo& view) const
 // -----------------------------------------------------------------------------
 //  导线
 // -----------------------------------------------------------------------------
+wxColour CanvasRenderer::WireColour(const LogicVector* simulated, LogicSignal fallback)
+{
+    if (simulated == nullptr)
+        return fallback == LogicSignal::Z ? palette::kWireIdle : LogicSignalColour(fallback);
+    if (simulated->Width() == 1) return LogicSignalColour(simulated->Bit(0));
+
+    // 总线使用中性色，含不确定位时高亮。
+    for (int bit = 0; bit < simulated->Width(); ++bit)
+        if (simulated->Bit(bit) == LogicSignal::X) return palette::kLogicX;
+    return palette::kWireIdle;
+}
+
 void CanvasRenderer::DrawWires(wxGraphicsContext* gc, const CircuitSheet& sheet, const ViewInfo& view,
                                const RenderOptions& opts) const
 {
@@ -177,25 +189,16 @@ void CanvasRenderer::DrawWires(wxGraphicsContext* gc, const CircuitSheet& sheet,
 
         // 电平来源：仿真值优先；没有仿真结果（未求值 / 这根线不在任何网络里）
         // 时退回 wire->signal —— 也就是手工指定的那个值。
-        LogicSignal sig = w->signal;
-        int bits = 1;
-
-        if (opts.sim != nullptr)
-        {
-            LogicVector v;
-            if (opts.sim->TryWireValue(w->id, v))
-            {
-                bits = v.Width();
-                // 多位总线不按某一位上色：全确定就画成普通导线色，含 X 才标红
-                sig = v.AllKnown() ? LogicSignal::Z : LogicSignal::X;
-            }
-        }
+        LogicVector value;
+        const bool hasValue = opts.sim != nullptr && opts.sim->TryWireValue(w->id, value);
+        const int bits = hasValue ? value.Width() : 1;
+        const wxColour colour = WireColour(hasValue ? &value : nullptr, w->signal);
 
         // 位宽越大画得越粗：1 位用默认，4 位 4px，8 位以上 6px
         const int busPen = (bits > 1) ? (2 + (bits >= 8 ? 4 : (bits >= 4 ? 2 : 1))) : 0;
         const bool hovered = (w->id == opts.hoverWireId);
 
-        w->DrawStyled(gc, hovered, w->selected, opts.drawWireHandles, 3, sig,
+        w->DrawStyled(gc, hovered, w->selected, opts.drawWireHandles, 3, colour,
                       busPen > 0 ? busPen : w->strokeWidth);
 
         // 位宽标注（>1 位才画）

@@ -107,6 +107,8 @@ struct RenderOptions
 class CanvasRenderer
 {
 public:
+    static wxColour WireColour(const LogicVector* simulated, LogicSignal fallback);
+
     void Draw(wxGraphicsContext* gc, const CircuitSheet& sheet, const ViewInfo& view,
               const RenderOptions& opts) const;
 
