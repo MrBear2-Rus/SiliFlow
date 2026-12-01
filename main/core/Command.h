@@ -26,11 +26,17 @@ class Library;
 class Command
 {
 public:
+    explicit Command(const CircuitSheet& sheet) : m_sheet(&sheet) {}
     virtual ~Command() = default;
+
+    bool AppliesTo(const CircuitSheet& sheet) const { return m_sheet == &sheet; }
 
     virtual wxString Name() const = 0;
     virtual void Undo(CircuitSheet& sheet) = 0;
     virtual void Redo(CircuitSheet& sheet) = 0;
+
+private:
+    const CircuitSheet* m_sheet;
 };
 
 // -----------------------------------------------------------------------------
@@ -39,8 +45,9 @@ public:
 class SnapshotCommand : public Command
 {
 public:
-    SnapshotCommand(wxString name, Json before, Json after, const Library* library)
-        : m_name(std::move(name)), m_before(std::move(before)), m_after(std::move(after)), m_library(library)
+    SnapshotCommand(const CircuitSheet& sheet, wxString name, Json before, Json after, const Library* library)
+        : Command(sheet), m_name(std::move(name)), m_before(std::move(before)), m_after(std::move(after)),
+          m_library(library)
     {
     }
 
@@ -63,14 +70,15 @@ public:
     static constexpr size_t kDefaultLimit = 100;
 
     void Push(std::unique_ptr<Command> cmd);
-    bool CanUndo() const { return !m_undo.empty(); }
-    bool CanRedo() const { return !m_redo.empty(); }
+    bool CanUndo(const CircuitSheet& sheet) const { return !m_undo.empty() && m_undo.back()->AppliesTo(sheet); }
+    bool CanRedo(const CircuitSheet& sheet) const { return !m_redo.empty() && m_redo.back()->AppliesTo(sheet); }
 
     wxString UndoName() const { return m_undo.empty() ? wxString() : m_undo.back()->Name(); }
     wxString RedoName() const { return m_redo.empty() ? wxString() : m_redo.back()->Name(); }
 
     bool Undo(CircuitSheet& sheet);
     bool Redo(CircuitSheet& sheet);
+    void ForgetSheet(const CircuitSheet& sheet);
     void Clear();
 
     void SetLimit(size_t limit);

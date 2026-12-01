@@ -232,9 +232,9 @@ int RunCoreSelfCheck(wxString* report)
         UndoStack stack;
         const Json before = sheet->ToJson();
         const int id = sheet->AddComponent(*lib->Find("and"), Point(500, 500))->id;
-        stack.Push(std::make_unique<SnapshotCommand>("放置元件", before, sheet->ToJson(), lib.get()));
+        stack.Push(std::make_unique<SnapshotCommand>(*sheet, "放置元件", before, sheet->ToJson(), lib.get()));
 
-        r.Check(stack.CanUndo(), "入栈后 CanUndo 为真");
+        r.Check(stack.CanUndo(*sheet), "入栈后 CanUndo 为真");
         r.Check(stack.UndoName() == "放置元件", "撤销名正确");
 
         stack.Undo(*sheet);

@@ -736,6 +736,7 @@ void MainFrame::WireServices()
     m_ctx.onActiveSheetChanged = [this]
     {
         RebindSim();
+        UpdateUndoMenuState();
         if (m_property != nullptr) m_property->RefreshFromSelection();
         if (m_tree != nullptr) m_tree->Rebuild();
         SyncToolBar();
@@ -981,17 +982,28 @@ void MainFrame::UpdateStatusBar()
 
 void MainFrame::UpdateUndoMenuState()
 {
+    const CircuitSheet* sheet = ActiveSheet();
+    const bool canUndo = sheet != nullptr && m_ctx.Undo().CanUndo(*sheet);
+    const bool canRedo = sheet != nullptr && m_ctx.Undo().CanRedo(*sheet);
+    const auto update = [](wxMenuItem* item, bool enabled, const wxString& label)
+    {
+        if (item == nullptr) return;
+        item->SetItemLabel(label);
+        item->Enable(enabled);
+    };
+    const wxString undoLabel = canUndo ? wxString::Format("撤销 %s\tCtrl+Z", m_ctx.Undo().UndoName())
+                                       : wxString("撤销\tCtrl+Z");
+    const wxString redoLabel = canRedo ? wxString::Format("重做 %s\tCtrl+Y", m_ctx.Undo().RedoName())
+                                       : wxString("重做\tCtrl+Y");
     if (wxMenuBar* bar = GetMenuBar())
     {
-        const wxString undoLabel = m_ctx.Undo().CanUndo()
-                                       ? wxString::Format("撤销 %s\tCtrl+Z", m_ctx.Undo().UndoName())
-                                       : wxString("撤销\tCtrl+Z");
-        const wxString redoLabel = m_ctx.Undo().CanRedo()
-                                       ? wxString::Format("重做 %s\tCtrl+Y", m_ctx.Undo().RedoName())
-                                       : wxString("重做\tCtrl+Y");
-
-        if (wxMenuItem* item = bar->FindItem(wxID_UNDO)) item->SetItemLabel(undoLabel);
-        if (wxMenuItem* item = bar->FindItem(wxID_REDO)) item->SetItemLabel(redoLabel);
+        update(bar->FindItem(wxID_UNDO), canUndo, undoLabel);
+        update(bar->FindItem(wxID_REDO), canRedo, redoLabel);
+    }
+    for (wxMenu* menu : m_menus)
+    {
+        update(menu->FindItem(wxID_UNDO), canUndo, undoLabel);
+        update(menu->FindItem(wxID_REDO), canRedo, redoLabel);
     }
 }
 

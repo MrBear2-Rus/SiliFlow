@@ -8,12 +8,16 @@ namespace sf
 // -----------------------------------------------------------------------------
 void SnapshotCommand::Undo(CircuitSheet& sheet)
 {
+    const wxString currentName = sheet.name;
     sheet.FromJson(m_before, m_library);
+    sheet.name = currentName;
 }
 
 void SnapshotCommand::Redo(CircuitSheet& sheet)
 {
+    const wxString currentName = sheet.name;
     sheet.FromJson(m_after, m_library);
+    sheet.name = currentName;
 }
 
 // -----------------------------------------------------------------------------
@@ -33,7 +37,7 @@ void UndoStack::Push(std::unique_ptr<Command> cmd)
 
 bool UndoStack::Undo(CircuitSheet& sheet)
 {
-    if (m_undo.empty()) return false;
+    if (!CanUndo(sheet)) return false;
 
     std::unique_ptr<Command> cmd = std::move(m_undo.back());
     m_undo.pop_back();
@@ -44,13 +48,20 @@ bool UndoStack::Undo(CircuitSheet& sheet)
 
 bool UndoStack::Redo(CircuitSheet& sheet)
 {
-    if (m_redo.empty()) return false;
+    if (!CanRedo(sheet)) return false;
 
     std::unique_ptr<Command> cmd = std::move(m_redo.back());
     m_redo.pop_back();
     cmd->Redo(sheet);
     m_undo.push_back(std::move(cmd));
     return true;
+}
+
+void UndoStack::ForgetSheet(const CircuitSheet& sheet)
+{
+    const auto belongsToSheet = [&sheet](const auto& command) { return command->AppliesTo(sheet); };
+    std::erase_if(m_undo, belongsToSheet);
+    std::erase_if(m_redo, belongsToSheet);
 }
 
 void UndoStack::Clear()
@@ -90,7 +101,7 @@ void ScopeTransaction::Commit()
     Json after = m_sheet.ToJson();
     if (after == m_before) return;  // 无实质变化不入栈，避免撤销栈被空操作塞满
 
-    m_stack->Push(std::make_unique<SnapshotCommand>(m_name, std::move(m_before), std::move(after), m_library));
+    m_stack->Push(std::make_unique<SnapshotCommand>(m_sheet, m_name, std::move(m_before), std::move(after), m_library));
 }
 
 }  // namespace sf
