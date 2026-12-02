@@ -21,7 +21,7 @@ CanvasPanel::CanvasPanel(wxWindow* parent, Services* services, wxWindowID id)
     m_options.sim = (services != nullptr) ? services->sim : nullptr;
 
     m_view.scale = 1.0;
-    m_view.offset = Point(40, 40);
+    m_view.offset = wxRealPoint(40, 40);
     m_view.clientSize = GetClientSize();
 
     m_handler = std::make_unique<CanvasEventHandler>(this);
@@ -91,11 +91,7 @@ void CanvasPanel::ZoomAt(double newScale, const Point& deviceAnchor)
     const double clamped = std::clamp(newScale, kMinScale, kMaxScale);
     if (std::abs(clamped - m_view.scale) < 1e-9) return;
 
-    // 锚点在画布坐标系下的位置保持不变
-    const Point canvasAnchor = m_view.DeviceToCanvas(deviceAnchor);
-    m_view.scale = clamped;
-    m_view.offset.x = deviceAnchor.x - static_cast<int>(std::lround(canvasAnchor.x * clamped));
-    m_view.offset.y = deviceAnchor.y - static_cast<int>(std::lround(canvasAnchor.y * clamped));
+    m_view.SetScaleAt(clamped, deviceAnchor);
 
     Refresh(false);
 }
@@ -113,7 +109,7 @@ void CanvasPanel::ZoomFit()
     if (m_sheet == nullptr || m_sheet->IsEmpty())
     {
         m_view.scale = 1.0;
-        m_view.offset = Point(40, 40);
+        m_view.offset = wxRealPoint(40, 40);
         Refresh(false);
         return;
     }
@@ -122,7 +118,7 @@ void CanvasPanel::ZoomFit()
     if (b.width <= 0 || b.height <= 0)
     {
         m_view.scale = 1.0;
-        m_view.offset = Point(40, 40);
+        m_view.offset = wxRealPoint(40, 40);
         Refresh(false);
         return;
     }
@@ -140,10 +136,7 @@ void CanvasPanel::ZoomFit()
 void CanvasPanel::ZoomReset()
 {
     const wxSize client = GetClientSize();
-    const Point centerCanvas = m_view.DeviceToCanvas(Point(client.x / 2, client.y / 2));
-    m_view.scale = 1.0;
-    CenterOn(centerCanvas);
-    Refresh(false);
+    ZoomAt(1.0, Point(client.x / 2, client.y / 2));
 }
 
 void CanvasPanel::PanBy(const Point& deviceDelta)
@@ -156,8 +149,8 @@ void CanvasPanel::PanBy(const Point& deviceDelta)
 void CanvasPanel::CenterOn(const Point& canvasPoint)
 {
     const wxSize client = GetClientSize();
-    m_view.offset.x = client.x / 2 - static_cast<int>(std::lround(canvasPoint.x * m_view.scale));
-    m_view.offset.y = client.y / 2 - static_cast<int>(std::lround(canvasPoint.y * m_view.scale));
+    m_view.offset.x = client.x / 2 - canvasPoint.x * m_view.scale;
+    m_view.offset.y = client.y / 2 - canvasPoint.y * m_view.scale;
 }
 
 // -----------------------------------------------------------------------------

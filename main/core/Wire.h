@@ -114,7 +114,7 @@ public:
     /// 同上，但电平与描边粗细都由外部给定 —— 仿真开启时用引擎算出来的值，
     /// 总线（位宽 > 1）也要画粗一点，这两件事都不能靠改模型来实现。
     void DrawStyled(wxGraphicsContext* gc, bool hovered, bool selected, bool drawHandles,
-                    int handleRadius, LogicSignal effectiveSignal, int penWidth) const;
+                    int handleRadius, const wxColour& baseColour, int penWidth) const;
 
     // ---- 序列化 ----
     Json ToJson() const;

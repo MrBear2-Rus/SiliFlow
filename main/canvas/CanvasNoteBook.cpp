@@ -1,6 +1,7 @@
 #include "CanvasNoteBook.h"
 
 #include "CanvasPanel.h"
+#include "core/Command.h"
 #include "core/Project.h"
 #include "ui/UiKit.h"
 
@@ -149,6 +150,9 @@ void CanvasNoteBook::CloseSheetByName(const wxString& name)
     DeletePage(static_cast<size_t>(pageIndex));
     m_pages.erase(m_pages.begin() + pageIndex);
 
+    if (m_services->undo != nullptr)
+        if (CircuitSheet* sheet = m_services->project->Sheet(name))
+            m_services->undo->ForgetSheet(*sheet);
     m_services->project->RemoveSheet(name);
     m_services->Log("已关闭图纸：" + name);
     m_services->NotifySheetChanged();

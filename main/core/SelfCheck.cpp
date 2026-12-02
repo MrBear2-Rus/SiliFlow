@@ -62,15 +62,17 @@ int RunCoreSelfCheck(wxString* report)
     r.Check(lib->Find("不存在的元件") == nullptr, "查不到的 type 返回 nullptr");
     r.Check(!lib->Categories().empty(), wxString::Format("分类数 = %zu", lib->Categories().size()));
 
+    bool definitionsComplete = true;
     for (const ComponentDef* d : lib->All())
     {
         const bool ok = d->size.x > 0 && d->size.y > 0 && !d->shapes.empty() &&
                         (!d->inputs.empty() || !d->outputs.empty() || !d->inouts.empty());
+        definitionsComplete = definitionsComplete && ok;
         if (!ok) r.Info(wxString::Format("可疑元件：%s（size=%dx%d, shapes=%zu, in=%zu out=%zu）", d->type,
                                          d->size.x, d->size.y, d->shapes.size(), d->inputs.size(),
                                          d->outputs.size()));
     }
-    r.Check(true, "逐个检查元件定义字段完备性（可疑项见上方 Info）");
+    r.Check(definitionsComplete, "逐个检查元件定义字段完备性（可疑项见上方 Info）");
 
     // ---------------------------------------------------------------- 变换
     r.Section("图元与元件变换");
@@ -232,9 +234,9 @@ int RunCoreSelfCheck(wxString* report)
         UndoStack stack;
         const Json before = sheet->ToJson();
         const int id = sheet->AddComponent(*lib->Find("and"), Point(500, 500))->id;
-        stack.Push(std::make_unique<SnapshotCommand>("放置元件", before, sheet->ToJson(), lib.get()));
+        stack.Push(std::make_unique<SnapshotCommand>(*sheet, "放置元件", before, sheet->ToJson(), lib.get()));
 
-        r.Check(stack.CanUndo(), "入栈后 CanUndo 为真");
+        r.Check(stack.CanUndo(*sheet), "入栈后 CanUndo 为真");
         r.Check(stack.UndoName() == "放置元件", "撤销名正确");
 
         stack.Undo(*sheet);

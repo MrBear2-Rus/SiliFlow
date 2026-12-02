@@ -14,6 +14,8 @@
 
 #include <wx/gdicmn.h>
 
+#include <cmath>
+
 class wxGraphicsContext;
 
 namespace sf
@@ -34,13 +36,13 @@ class SimEngine;
 struct ViewInfo
 {
     double scale = 1.0;
-    Point offset = Point(0, 0);
+    wxRealPoint offset;
     wxSize clientSize = wxSize(0, 0);
 
     Point CanvasToDevice(const Point& p) const
     {
-        return Point(static_cast<int>(std::lround(p.x * scale)) + offset.x,
-                     static_cast<int>(std::lround(p.y * scale)) + offset.y);
+        return Point(static_cast<int>(std::lround(p.x * scale + offset.x)),
+                     static_cast<int>(std::lround(p.y * scale + offset.y)));
     }
 
     Point DeviceToCanvas(const Point& p) const
@@ -48,6 +50,14 @@ struct ViewInfo
         const double s = (scale <= 0.0) ? 1.0 : scale;
         return Point(static_cast<int>(std::lround((p.x - offset.x) / s)),
                      static_cast<int>(std::lround((p.y - offset.y) / s)));
+    }
+
+    void SetScaleAt(double newScale, const Point& deviceAnchor)
+    {
+        const double ratio = newScale / scale;
+        offset.x = deviceAnchor.x + (offset.x - deviceAnchor.x) * ratio;
+        offset.y = deviceAnchor.y + (offset.y - deviceAnchor.y) * ratio;
+        scale = newScale;
     }
 
     Rect CanvasToDevice(const Rect& r) const
@@ -97,6 +107,8 @@ struct RenderOptions
 class CanvasRenderer
 {
 public:
+    static wxColour WireColour(const LogicVector* simulated, LogicSignal fallback);
+
     void Draw(wxGraphicsContext* gc, const CircuitSheet& sheet, const ViewInfo& view,
               const RenderOptions& opts) const;
 

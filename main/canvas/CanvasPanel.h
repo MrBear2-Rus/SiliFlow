@@ -56,7 +56,7 @@ public:
     const ViewInfo& View() const { return m_view; }
     double Scale() const { return m_view.scale; }
     void SetScale(double scale) { m_view.scale = std::clamp(scale, kMinScale, kMaxScale); }
-    Point Offset() const { return m_view.offset; }
+    Point Offset() const { return m_view.CanvasToDevice(Point(0, 0)); }
 
     static constexpr double kMinScale = 0.25;
     static constexpr double kMaxScale = 4.0;
