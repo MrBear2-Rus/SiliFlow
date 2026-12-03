@@ -1,6 +1,7 @@
 #include "CanvasEventHandler.h"
 
 #include "CanvasPanel.h"
+#include "core/Align.h"
 #include "core/Clipboard.h"
 #include "core/Library.h"
 #include "core/Services.h"
@@ -500,7 +501,7 @@ void CanvasEventHandler::HandleComponentDown(const Point& canvasPos)
 
     BeginTransaction("放置元件");
     const Point origin(canvasPos.x - def->size.x / 2, canvasPos.y - def->size.y / 2);
-    ComponentInstance* comp = sheet->AddComponent(*def, SnapPoint(origin, grid::kFine));
+    ComponentInstance* comp = sheet->AddComponent(*def, SnapPoint(origin, m_panel->GridStep()));
     CommitTransaction();
 
     if (comp != nullptr) s->Log(wxString::Format("放置 %s（%s）", def->name, comp->label));
@@ -881,7 +882,12 @@ bool CanvasEventHandler::OnKeyDown(wxKeyEvent& event)
         return false;
     }
 
-    const int step = event.ShiftDown() ? 1 : grid::kFine;
+    // Ctrl 分支已经消费过，这里补一个兜底：别让 Ctrl+Z / Ctrl+Y / Ctrl+C 这类组合键
+    // 掉进下面的「单字母切换工具」，否则一按 Ctrl+C 就把工具切到「元件」，看起来像卡住。
+    if (event.AltDown()) return false;
+
+    // 方向键微移：Shift 为 1px 精调，否则走当前网格档位
+    const int step = event.ShiftDown() ? 1 : m_panel->GridStep();
     switch (code)
     {
     case WXK_LEFT:  NudgeSelection(Point(-step, 0)); return true;
@@ -1019,6 +1025,78 @@ void CanvasEventHandler::NudgeSelection(const Point& delta)
 }
 
 // -----------------------------------------------------------------------------
+//  批量对齐 / 分布
+// -----------------------------------------------------------------------------
+//  算法在 core/Align.cpp（纯逻辑，自检可直接调）；这里只负责
+//  「取选中集 → 开事务 → 应用位移 → 同步导线 → 提交」。
+// -----------------------------------------------------------------------------
+void CanvasEventHandler::AlignSelection(AlignMode mode)
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return;
+
+    const auto comps = sheet->SelectedComponents();
+    if (comps.size() < 2) return;
+
+    const std::vector<Point> deltas = ComputeAlignDeltas(comps, mode);
+    if (AllZero(deltas)) return;  // 已经对齐了，不留空事务
+
+    BeginTransaction("对齐元件");
+    ApplyDeltas(comps, deltas);
+    for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+}
+
+void CanvasEventHandler::DistributeSelection(DistributeMode mode)
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return;
+
+    const auto comps = sheet->SelectedComponents();
+    if (comps.size() < 3) return;
+
+    const std::vector<Point> deltas = ComputeDistributeDeltas(comps, mode);
+    if (AllZero(deltas)) return;  // 已经等距了
+
+    BeginTransaction("分布元件");
+    ApplyDeltas(comps, deltas);
+    for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+}
+
+// -----------------------------------------------------------------------------
+//  标签批量重编
+// -----------------------------------------------------------------------------
+int CanvasEventHandler::RenumberLabels()
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return 0;
+
+    // 先试算：没有改动就不开事务，避免留下一条空撤销记录。
+    const Json before = sheet->ToJson();
+    sheet->RenumberLabels();
+    const bool changed = (sheet->ToJson() != before);
+    sheet->FromJson(before, m_panel->GetServices() ? m_panel->GetServices()->library : nullptr);
+
+    if (!changed) return 0;
+
+    BeginTransaction("批量重编号");
+    const int count = sheet->RenumberLabels();
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+    m_panel->NotifySelectionChanged();
+
+    if (Services* s = m_panel->GetServices())
+        s->Log(wxString::Format("已重编 %d 个元件标签。", count));
+
+    return count;
+}
+
 //  剪贴板 / 克隆
 // -----------------------------------------------------------------------------
 wxString CanvasEventHandler::SerializeSelection()
@@ -1168,6 +1246,43 @@ void CanvasEventHandler::ApplyWireProperty(int wireId, const wxString& prop, con
     CommitTransaction();
 
     m_panel->NotifyContentChanged();
+}
+
+int CanvasEventHandler::ApplySelectionProperty(const wxString& prop, const wxString& value)
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return 0;
+
+    const auto comps = sheet->SelectedComponents();
+    if (comps.empty()) return 0;
+
+    // 先试算：没有任何实际改动就不开事务，免得留一条空撤销记录。
+    bool anyDiff = false;
+    if (prop == "width")
+    {
+        long v = 0;
+        if (!value.ToLong(&v)) return 0;
+        const int w = std::clamp(static_cast<int>(v), 1, kMaxBusWidth);
+        for (ComponentInstance* c : comps)
+        {
+            if (c->width != w)
+            {
+                anyDiff = true;
+                break;
+            }
+        }
+    }
+    if (!anyDiff) return 0;
+
+    BeginTransaction("批量修改位宽");
+    const int changed = CircuitSheet::ApplyPropertyTo(comps, prop, value);
+    for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+    m_panel->NotifySelectionChanged();
+
+    return changed;
 }
 
 // -----------------------------------------------------------------------------
