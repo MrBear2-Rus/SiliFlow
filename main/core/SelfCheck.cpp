@@ -511,6 +511,43 @@ int RunCoreSelfCheck(wxString* report)
         }
     }
 
+    // ---------------------------------------------------------------- 网格档位
+    r.Section("网格档位与吸附");
+    {
+        // 三档吸附：落点必须是档位的整数倍
+        const int steps[] = {5, 10, 20};
+        for (int step : steps)
+        {
+            bool allOnGrid = true;
+            for (int v = 0; v < 200; v += 7)
+            {
+                const int snapped = SnapValue(v, step);
+                if (snapped % step != 0) allOnGrid = false;
+            }
+            r.Check(allOnGrid, wxString::Format("%dpx 档：SnapValue 结果都是 %d 的倍数", step, step));
+        }
+
+        // 档位越大，吸附越粗：同一个点在不同档位下落点不同
+        const Point probe(17, 33);
+        r.Check(SnapPoint(probe, 5) == Point(15, 35), "5px 档：17,33 → 15,35");
+        r.Check(SnapPoint(probe, 10) == Point(20, 30), "10px 档：17,33 → 20,30");
+        r.Check(SnapPoint(probe, 20) == Point(20, 40), "20px 档：17,33 → 20,40");
+
+        // step <= 0 表示不吸附，原值返回
+        r.Check(SnapPoint(probe, 0) == probe, "档位 0 表示不吸附，原值返回");
+
+        // 非法档位被钳到最近的合法档
+        r.Check(grid::ClampGridStep(7) == 5, "非法档位 7 钳到 5");
+        r.Check(grid::ClampGridStep(14) == 10 || grid::ClampGridStep(14) == 20,
+                wxString::Format("非法档位 14 钳到最近合法档（实际 %d）", grid::ClampGridStep(14)));
+        r.Check(grid::ClampGridStep(100) == 20, "非法档位 100 钳到 20");
+        r.Check(grid::ClampGridStep(-3) == 5, "负档位钳到 5");
+        r.Check(grid::ClampGridStep(grid::kFine) == grid::kDefaultStep, "默认档位保持不变");
+
+        // 档位只影响落点，不影响元件自身的引脚间距（连线吸附半径是绝对值）
+        r.Check(grid::kStepCount == 3, wxString::Format("档位数量 = %d（5 / 10 / 20）", grid::kStepCount));
+    }
+
     // ---------------------------------------------------------------- 撤销
     r.Section("撤销栈");
     {

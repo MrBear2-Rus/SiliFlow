@@ -65,6 +65,15 @@ wxMenuBar* CreateMainMenuBar()
     view->AppendCheckItem(ID_VIEW_SHOW_LABELS, "显示元件标签");
     view->AppendSeparator();
 
+    auto* gridMenu = new wxMenu;
+    gridMenu->AppendRadioItem(ID_GRID_STEP_5, "5 px");
+    gridMenu->AppendRadioItem(ID_GRID_STEP_10, "10 px");
+    gridMenu->AppendRadioItem(ID_GRID_STEP_20, "20 px");
+    gridMenu->AppendSeparator();
+    gridMenu->AppendCheckItem(ID_SNAP_TOGGLE, "吸附到网格\tShift 临时关闭");
+    view->AppendSubMenu(gridMenu, "网格与吸附");
+    view->AppendSeparator();
+
     auto* panels = new wxMenu;
     panels->AppendCheckItem(ID_PANEL_TOOLBOX, "元件库");
     panels->AppendCheckItem(ID_PANEL_PROPERTY, "属性");

@@ -34,6 +34,12 @@ enum MenuId
     // ---- 标签 ----
     ID_RENUMBER_LABELS,
 
+    // ---- 网格与吸附 ----
+    ID_GRID_STEP_5,
+    ID_GRID_STEP_10,
+    ID_GRID_STEP_20,
+    ID_SNAP_TOGGLE,
+
     // ---- 视图 ----
     ID_VIEW_ZOOM_IN,
     ID_VIEW_ZOOM_OUT,

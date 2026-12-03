@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sf
 {
@@ -37,6 +38,31 @@ namespace grid
 {
 constexpr int kFine = 10;
 constexpr int kCoarse = 50;
+
+/// 吸附网格的可选档位（逻辑像素）。偏好对话框只允许在这几档里选，
+/// 免得出现 7px 这种既不贴引脚又不贴常见格距的值。
+constexpr int kSteps[] = {5, 10, 20};
+constexpr int kStepCount = 3;
+
+/// 默认档位：保持与旧行为一致（10px）。
+constexpr int kDefaultStep = kFine;
+
+/// 把任意值钳到最近的合法档位。用于读配置时容错。
+inline int ClampGridStep(int step)
+{
+    int best = kDefaultStep;
+    int bestDiff = -1;
+    for (int i = 0; i < kStepCount; ++i)
+    {
+        const int diff = std::abs(step - kSteps[i]);
+        if (bestDiff < 0 || diff < bestDiff)
+        {
+            bestDiff = diff;
+            best = kSteps[i];
+        }
+    }
+    return best;
+}
 }  // namespace grid
 
 // -----------------------------------------------------------------------------

@@ -85,6 +85,15 @@ CanvasPanel* CanvasNoteBook::ActiveCanvas() const
     return m_pages[sel].second;
 }
 
+std::vector<CanvasPanel*> CanvasNoteBook::AllCanvases() const
+{
+    std::vector<CanvasPanel*> out;
+    out.reserve(m_pages.size());
+    for (const auto& page : m_pages)
+        if (page.second != nullptr) out.push_back(page.second);
+    return out;
+}
+
 wxString CanvasNoteBook::ActiveSheetName() const
 {
     const int sel = GetSelection();

@@ -88,6 +88,14 @@ private:
     /// 有未保存改动时询问是否保存。返回 false 表示用户取消了当前操作。
     bool ConfirmDiscardChanges();
 
+    // ---- 编辑偏好（网格档位 / 吸附 / 网格显示）----
+    //  先放在 MainFrame 内存里，T5 的偏好对话框直接读写这三个字段。
+    //  落盘（wxConfig）留到 D4 与自动保存一起做。
+    void ApplyGridPreferences();  ///< 把 m_gridStep / m_snapEnabled 写回所有画布并刷新
+
+    int m_gridStep = grid::kDefaultStep;  ///< 吸附网格档位 5 / 10 / 20
+    bool m_snapEnabled = true;            ///< 吸附总开关
+
     void RebuildNotebook();
 
     // ---- 仿真 ----
@@ -139,6 +147,8 @@ private:
     void OnViewTogglePinNames(wxCommandEvent& event);
     void OnViewToggleLabels(wxCommandEvent& event);
     void OnViewTogglePanel(wxCommandEvent& event);
+    void OnViewGridStep(wxCommandEvent& event);
+    void OnViewSnapToggle(wxCommandEvent& event);
     void OnUpdateView(wxUpdateUIEvent& event);
 
     // ---- 工具 ----

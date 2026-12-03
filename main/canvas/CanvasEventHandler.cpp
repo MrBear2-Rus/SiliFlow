@@ -501,7 +501,7 @@ void CanvasEventHandler::HandleComponentDown(const Point& canvasPos)
 
     BeginTransaction("放置元件");
     const Point origin(canvasPos.x - def->size.x / 2, canvasPos.y - def->size.y / 2);
-    ComponentInstance* comp = sheet->AddComponent(*def, SnapPoint(origin, grid::kFine));
+    ComponentInstance* comp = sheet->AddComponent(*def, SnapPoint(origin, m_panel->GridStep()));
     CommitTransaction();
 
     if (comp != nullptr) s->Log(wxString::Format("放置 %s（%s）", def->name, comp->label));
@@ -886,7 +886,8 @@ bool CanvasEventHandler::OnKeyDown(wxKeyEvent& event)
     // 掉进下面的「单字母切换工具」，否则一按 Ctrl+C 就把工具切到「元件」，看起来像卡住。
     if (event.AltDown()) return false;
 
-    const int step = event.ShiftDown() ? 1 : grid::kFine;
+    // 方向键微移：Shift 为 1px 精调，否则走当前网格档位
+    const int step = event.ShiftDown() ? 1 : m_panel->GridStep();
     switch (code)
     {
     case WXK_LEFT:  NudgeSelection(Point(-step, 0)); return true;

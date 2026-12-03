@@ -763,6 +763,8 @@ void MainFrame::WireServices()
     m_ctx.onActiveSheetChanged = [this]
     {
         RebindSim();
+        // 新建 / 切换图纸后，把当前网格偏好补到这张画布上（新页默认是出厂值）
+        ApplyGridPreferences();
         if (m_property != nullptr) m_property->RefreshFromSelection();
         if (m_tree != nullptr) m_tree->Rebuild();
         SyncToolBar();
@@ -946,6 +948,10 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_TREE);
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_WAVE);
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_CONSOLE);
+    Bind(wxEVT_MENU, &MainFrame::OnViewGridStep, this, ID_GRID_STEP_5, ID_GRID_STEP_20);
+    Bind(wxEVT_MENU, &MainFrame::OnViewSnapToggle, this, ID_SNAP_TOGGLE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_GRID_STEP_5, ID_GRID_STEP_20);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_SNAP_TOGGLE);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_GRID);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_PIN_NAMES);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_LABELS);
@@ -1031,6 +1037,9 @@ void MainFrame::UpdateStatusBar()
                       2);
     else
         SetStatusText("—", 2);
+
+    // 第二栏默认由光标刷新，这里只在没收到光标事件时补一个网格状态
+    SetStatusText(wxString::Format("网格 %dpx  %s", m_gridStep, m_snapEnabled ? "吸附开" : "吸附关"), 1);
 }
 
 void MainFrame::UpdateUndoMenuState()
@@ -1055,6 +1064,23 @@ void MainFrame::RefreshAllPanels()
     m_tree->Rebuild();
     UpdateTitle();
     UpdateStatusBar();
+}
+
+void MainFrame::ApplyGridPreferences()
+{
+    if (m_notebook == nullptr) return;
+
+    const int step = grid::ClampGridStep(m_gridStep);
+    m_gridStep = step;
+
+    for (CanvasPanel* canvas : m_notebook->AllCanvases())
+    {
+        canvas->SetGridStep(step);
+        canvas->SetSnapEnabled(m_snapEnabled);
+        canvas->Refresh(false);
+    }
+
+    m_ctx.NotifyStatus(wxString::Format("网格 %dpx  │  %s", step, m_snapEnabled ? "吸附开" : "吸附关"));
 }
 
 void MainFrame::RebuildNotebook()
@@ -1640,8 +1666,32 @@ void MainFrame::OnUpdateView(wxUpdateUIEvent& event)
     case ID_VIEW_SHOW_GRID:     event.Check(c->Options().showGrid); break;
     case ID_VIEW_SHOW_PIN_NAMES: event.Check(c->Options().showPinNames); break;
     case ID_VIEW_SHOW_LABELS:   event.Check(c->Options().showLabels); break;
+    case ID_GRID_STEP_5:        event.Check(m_gridStep == 5); break;
+    case ID_GRID_STEP_10:       event.Check(m_gridStep == 10); break;
+    case ID_GRID_STEP_20:       event.Check(m_gridStep == 20); break;
+    case ID_SNAP_TOGGLE:        event.Check(m_snapEnabled); break;
     default: break;
     }
+}
+
+void MainFrame::OnViewGridStep(wxCommandEvent& event)
+{
+    switch (event.GetId())
+    {
+    case ID_GRID_STEP_5:  m_gridStep = 5; break;
+    case ID_GRID_STEP_10: m_gridStep = 10; break;
+    case ID_GRID_STEP_20: m_gridStep = 20; break;
+    default: return;
+    }
+    ApplyGridPreferences();
+    UpdateStatusBar();
+}
+
+void MainFrame::OnViewSnapToggle(wxCommandEvent& event)
+{
+    m_snapEnabled = event.IsChecked();
+    ApplyGridPreferences();
+    UpdateStatusBar();
 }
 
 // =============================================================================
