@@ -2,6 +2,7 @@
 
 #include "Library.h"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <set>
@@ -19,14 +20,8 @@ ComponentInstance* CircuitSheet::AddComponent(const ComponentDef& def, const Poi
     comp->pos = pos;
     comp->Rebuild(def);
 
-    // 默认标签：连接器类用 type+序号（用户会改成 a/b/clk），其余用 U+序号
-    if (comp->label.IsEmpty())
-    {
-        const bool named = def.IsPort() || def.kind == "clock" || def.kind == "const" ||
-                           def.kind == "tunnel" || def.kind == "led";
-        comp->label = named ? def.type + wxString::Format("%d", comp->id)
-                            : wxString::Format("U%d", comp->id);
-    }
+    // 默认标签：同类型取最大序号 +1（删掉 U2 再放一个不会变成 U3 之后的空号）
+    if (comp->label.IsEmpty()) comp->label = NextLabel(def);
 
     ComponentInstance* raw = comp.get();
     components.push_back(std::move(comp));
@@ -89,6 +84,106 @@ Wire* CircuitSheet::FindWire(int id) const
     for (const auto& w : wires)
         if (w->id == id) return w.get();
     return nullptr;
+}
+
+// -----------------------------------------------------------------------------
+//  标签自动编号
+// -----------------------------------------------------------------------------
+wxString CircuitSheet::LabelPrefixFor(const ComponentDef& def)
+{
+    // 连接器类用类型名（input1 / clock2 …），用户通常会改成 a / b / clk；
+    // 其余（逻辑门、触发器、多路选择器…）统一用 U 序号。
+    const bool named = def.IsPort() || def.kind == "clock" || def.kind == "const" || def.kind == "tunnel" ||
+                       def.kind == "led";
+    return named ? def.type : wxString("U");
+}
+
+namespace
+{
+
+/// 标签是否是「前缀 + 纯数字」的默认样式；是则写出序号。
+bool ParseDefaultLabel(const wxString& label, const wxString& prefix, int* index)
+{
+    if (prefix.IsEmpty() || !label.StartsWith(prefix)) return false;
+
+    const wxString digits = label.Mid(prefix.length());
+    if (digits.IsEmpty()) return false;
+
+    for (const wxUniChar ch : digits)
+        if (!wxIsdigit(ch)) return false;
+
+    long v = 0;
+    if (!digits.ToLong(&v) || v <= 0) return false;
+    if (index != nullptr) *index = static_cast<int>(v);
+    return true;
+}
+
+}  // namespace
+
+bool CircuitSheet::IsDefaultLabel(const wxString& label, const wxString& prefix, int* index)
+{
+    return ParseDefaultLabel(label, prefix, index);
+}
+
+int CircuitSheet::NextLabelIndex(const wxString& prefix) const
+{
+    int maxIndex = 0;
+    for (const auto& c : components)
+    {
+        int idx = 0;
+        if (ParseDefaultLabel(c->label, prefix, &idx)) maxIndex = std::max(maxIndex, idx);
+    }
+    return maxIndex + 1;
+}
+
+wxString CircuitSheet::NextLabel(const ComponentDef& def) const
+{
+    const wxString prefix = LabelPrefixFor(def);
+    return prefix + wxString::Format("%d", NextLabelIndex(prefix));
+}
+
+int CircuitSheet::RenumberLabels()
+{
+    // 按 id 顺序重排（id 是稳定的创建顺序），每族从 1 开始。
+    // 先把「用户手改过的标签」筛出来，它们不参与重排，也不占号。
+    std::vector<ComponentInstance*> ordered;
+    ordered.reserve(components.size());
+    for (const auto& c : components) ordered.push_back(c.get());
+    std::sort(ordered.begin(), ordered.end(),
+              [](const ComponentInstance* a, const ComponentInstance* b) { return a->id < b->id; });
+
+    std::map<wxString, int> nextIndex;  // 前缀 → 下一个序号
+    int changed = 0;
+
+    for (ComponentInstance* c : ordered)
+    {
+        const wxString prefix = (c->def != nullptr) ? LabelPrefixFor(*c->def) : wxString("U");
+
+        // 空标签补一个默认的（历史上不该出现，防御一下）
+        if (c->label.IsEmpty())
+        {
+            int& n0 = nextIndex[prefix];
+            if (n0 == 0) n0 = 1;
+            c->label = prefix + wxString::Format("%d", n0++);
+            ++changed;
+            continue;
+        }
+
+        // 只有「前缀 + 数字」的默认标签参与重排；手改过的原样保留，也不占号。
+        if (!ParseDefaultLabel(c->label, prefix, nullptr)) continue;
+
+        int& n = nextIndex[prefix];
+        if (n == 0) n = 1;
+
+        const wxString want = prefix + wxString::Format("%d", n++);
+        if (c->label != want)
+        {
+            c->label = want;
+            ++changed;
+        }
+    }
+
+    return changed;
 }
 
 // -----------------------------------------------------------------------------

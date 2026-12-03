@@ -819,6 +819,11 @@ void MainFrame::WireServices()
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->DistributeSelection(mode);
     };
 
+    m_ctx.cmdRenumberLabels = [this]
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->RenumberLabels();
+    };
+
     m_ctx.editComponent = [this](int compId, const wxString& prop, const wxString& value)
     {
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->ApplyComponentProperty(compId, prop, value);
@@ -918,6 +923,7 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_MENU, &MainFrame::OnEditSelectAll, this, wxID_SELECTALL);
     Bind(wxEVT_MENU, &MainFrame::OnEditAlign, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
     Bind(wxEVT_MENU, &MainFrame::OnEditDistribute, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
+    Bind(wxEVT_MENU, &MainFrame::OnEditRenumberLabels, this, ID_RENUMBER_LABELS);
     Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PREFERENCES);
 
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_CUT);
@@ -1504,6 +1510,19 @@ void MainFrame::OnEditDistribute(wxCommandEvent& event)
     }
 
     m_ctx.Distribute(mode);
+}
+
+void MainFrame::OnEditRenumberLabels(wxCommandEvent& WXUNUSED(event))
+{
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        const int changed = handler->RenumberLabels();
+        if (changed == 0) m_ctx.Log("标签已经是最小编号，无需重排。");
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    m_ctx.RenumberLabels();
 }
 
 void MainFrame::OnEditNotImplemented(wxCommandEvent& event)

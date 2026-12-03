@@ -1067,6 +1067,35 @@ void CanvasEventHandler::DistributeSelection(DistributeMode mode)
     m_panel->NotifyContentChanged();
 }
 
+// -----------------------------------------------------------------------------
+//  标签批量重编
+// -----------------------------------------------------------------------------
+int CanvasEventHandler::RenumberLabels()
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return 0;
+
+    // 先试算：没有改动就不开事务，避免留下一条空撤销记录。
+    const Json before = sheet->ToJson();
+    sheet->RenumberLabels();
+    const bool changed = (sheet->ToJson() != before);
+    sheet->FromJson(before, m_panel->GetServices() ? m_panel->GetServices()->library : nullptr);
+
+    if (!changed) return 0;
+
+    BeginTransaction("批量重编号");
+    const int count = sheet->RenumberLabels();
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+    m_panel->NotifySelectionChanged();
+
+    if (Services* s = m_panel->GetServices())
+        s->Log(wxString::Format("已重编 %d 个元件标签。", count));
+
+    return count;
+}
+
 //  剪贴板 / 克隆
 // -----------------------------------------------------------------------------
 wxString CanvasEventHandler::SerializeSelection()

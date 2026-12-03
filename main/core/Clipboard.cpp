@@ -136,6 +136,17 @@ Clipboard::PasteResult Clipboard::Paste(CircuitSheet& sheet, const Json& fragmen
             if (comp->width > kMaxBusWidth) comp->width = kMaxBusWidth;
 
             comp->Rebuild(*def);
+
+            // 标签：
+            //  · 用户手改过的（CLK / a / U_A —— 不是「前缀+纯数字」）原样保留；
+            //  · 默认样式的（片段里带来的 U1 / input2）必须重新取号，否则副本会和原件重名。
+            // 判定规则与 CircuitSheet::RenumberLabels 共用，避免两处口径打架。
+            const wxString prefix = CircuitSheet::LabelPrefixFor(*def);
+            if (!CircuitSheet::IsDefaultLabel(comp->label, prefix) && !comp->label.IsEmpty())
+                ;  // 保留用户标签
+            else
+                comp->label = sheet.NextLabel(*def);
+
             comp->selected = true;
 
             const int oldId = GetInt(e, "id", -1);

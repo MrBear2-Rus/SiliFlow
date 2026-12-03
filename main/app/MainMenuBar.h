@@ -31,6 +31,9 @@ enum MenuId
     ID_DISTRIBUTE_HORIZONTAL,
     ID_DISTRIBUTE_VERTICAL,
 
+    // ---- 标签 ----
+    ID_RENUMBER_LABELS,
+
     // ---- 视图 ----
     ID_VIEW_ZOOM_IN,
     ID_VIEW_ZOOM_OUT,

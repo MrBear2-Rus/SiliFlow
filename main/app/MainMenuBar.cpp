@@ -45,6 +45,7 @@ wxMenuBar* CreateMainMenuBar()
     align->Append(ID_DISTRIBUTE_HORIZONTAL, "水平等距", "首尾不动，中间元件按中心水平等间隔重排");
     align->Append(ID_DISTRIBUTE_VERTICAL, "垂直等距", "首尾不动，中间元件按中心垂直等间隔重排");
     edit->AppendSubMenu(align, "对齐与分布");
+    edit->Append(ID_RENUMBER_LABELS, "批量重编号标签", "把当前图纸的默认标签重排成 U1 U2 …，跳号不复用（手改过的标签不动）");
     edit->AppendSeparator();
 
     edit->Append(wxID_SELECTALL, "全选\tCtrl+A");

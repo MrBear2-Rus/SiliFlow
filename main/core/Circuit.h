@@ -63,6 +63,31 @@ public:
     ComponentInstance* FindComponent(int id) const;
     Wire* FindWire(int id) const;
 
+    // ---- 标签自动编号 ----
+    //  规则：同一「标签族」里取最大序号 +1，跳号不复用。
+    //   · 标签族按**前缀**划分（不是按 defType）：所有逻辑门共用 "U" 族，端口共用 "input" 族。
+    //     否则 and / or 各从 U1 起，会出现两个 U1。
+    //   · 前缀由 LabelPrefixFor 决定：逻辑门等用 "U"，端口/时钟/常量/隧道/LED 用类型名。
+    //   · 只有「默认样式」的标签（前缀 + 纯数字）参与占号；用户手改过的（CLK、a、U_A）
+    //     原样保留，既不被改写、也不占号。
+
+    /// 某个元件类型的标签前缀（"U" / "input" / "clock" …）。
+    static wxString LabelPrefixFor(const ComponentDef& def);
+
+    /// 标签是否是「前缀 + 纯数字」的默认样式；是则写出序号。
+    /// 只有默认样式的标签会被自动编号改写，用户手改过的（CLK / a / U_A）一律保留。
+    static bool IsDefaultLabel(const wxString& label, const wxString& prefix, int* index = nullptr);
+
+    /// 该前缀在当前图纸里的下一个可用序号（从 1 开始）。
+    int NextLabelIndex(const wxString& prefix) const;
+
+    /// 为该类型生成一个不重复的默认标签。
+    wxString NextLabel(const ComponentDef& def) const;
+
+    /// 批量重编整张图纸的默认标签：按 id 顺序重排，返回改动个数。
+    /// 用户手改过的标签不动；重编结果同样跳号不复用。
+    int RenumberLabels();
+
     // ---- 命中测试 ----
     /// 返回优先级最高的对象：先找引脚（更容易点中），再找本体。
     /// whichPin 非空时写出命中的引脚下标。

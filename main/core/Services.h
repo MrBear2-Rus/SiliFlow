@@ -90,6 +90,9 @@ struct Services
     std::function<void(AlignMode mode)> cmdAlign;
     std::function<void(DistributeMode mode)> cmdDistribute;
 
+    /// 批量重编当前图纸的默认标签（U1 U2 … / input1 input2 …），跳号不复用。
+    std::function<void()> cmdRenumberLabels;
+
     /// 把某个网络对应的导线高亮并滚动到视野中央（波形 ↔ 画布联动）
     std::function<void(const wxString& netName)> cmdHighlightNet;
 
@@ -147,6 +150,10 @@ struct Services
     void Distribute(DistributeMode mode) const
     {
         if (cmdDistribute) cmdDistribute(mode);
+    }
+    void RenumberLabels() const
+    {
+        if (cmdRenumberLabels) cmdRenumberLabels();
     }
     void HighlightNet(const wxString& netName) const
     {

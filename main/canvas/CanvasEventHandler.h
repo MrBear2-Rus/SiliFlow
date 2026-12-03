@@ -96,6 +96,10 @@ public:
     /// 少于 3 个元件时什么都不做（中间没有可分配的对象）。
     void DistributeSelection(DistributeMode mode);
 
+    /// 批量重编当前图纸的默认标签（U1 U2 … / input1 input2 …）。
+    /// 用户手改过的标签不动；整张图纸只记一步撤销。返回改动个数。
+    int RenumberLabels();
+
     /// 属性面板下发的元件属性修改（自带事务）
     void ApplyComponentProperty(int compId, const wxString& prop, const wxString& value);
     /// 属性面板下发的导线属性修改（自带事务）

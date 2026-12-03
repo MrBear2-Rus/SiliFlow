@@ -126,6 +126,7 @@ private:
     void OnEditSelectAll(wxCommandEvent& event);
     void OnEditAlign(wxCommandEvent& event);
     void OnEditDistribute(wxCommandEvent& event);
+    void OnEditRenumberLabels(wxCommandEvent& event);
     void OnEditNotImplemented(wxCommandEvent& event);
     void OnUpdateEdit(wxUpdateUIEvent& event);
 

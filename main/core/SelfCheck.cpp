@@ -398,6 +398,119 @@ int RunCoreSelfCheck(wxString* report)
         }
     }
 
+    // ---------------------------------------------------------------- 标签编号
+    r.Section("标签自动编号");
+    {
+        auto p = Project::CreateNew(lib.get());
+        CircuitSheet* s = p->Top();
+
+        // 连续放 3 个与门：应为 U1 / U2 / U3
+        ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+        ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(100, 220));
+        ComponentInstance* a3 = s->AddComponent(*lib->Find("and"), Point(100, 340));
+        r.Check(a1->label == "U1" && a2->label == "U2" && a3->label == "U3",
+                wxString::Format("连续放 3 个与门 → %s / %s / %s", a1->label, a2->label, a3->label));
+
+        // 逻辑门共用 U 族（前缀相同就不允许重名），or 门接在 U3 后面
+        ComponentInstance* o1 = s->AddComponent(*lib->Find("or"), Point(300, 100));
+        r.Check(o1->label == "U4", wxString::Format("or 门与与门共用 U 族 → %s（期望 U4）", o1->label));
+
+        // 端口用类型名前缀，单独一族，从 1 开始
+        ComponentInstance* in1 = s->AddComponent(*lib->Find("input"), Point(500, 100));
+        ComponentInstance* in2 = s->AddComponent(*lib->Find("input"), Point(500, 220));
+        r.Check(in1->label == "input1" && in2->label == "input2",
+                wxString::Format("输入端口编号 → %s / %s", in1->label, in2->label));
+
+        // 删掉 U2 再放一个：取最大值 +1 = U5，不复用 2
+        s->RemoveComponent(a2->id);
+        ComponentInstance* a4 = s->AddComponent(*lib->Find("and"), Point(100, 460));
+        r.Check(a4->label == "U5", wxString::Format("删掉 U2 后再放一个 → %s（期望 U5，跳号不复用）", a4->label));
+
+        // 用户手改过的标签保留
+        a3->label = "CLK";
+        r.Check(s->IsDefaultLabel(a3->label, "U") == false, "手改标签 CLK 不被判定为默认样式");
+        r.Check(s->NextLabel(*lib->Find("and")) == "U6",
+                wxString::Format("手改的 CLK 不占号，下一个仍是 %s（期望 U6）",
+                                 s->NextLabel(*lib->Find("and"))));
+
+        // ---- 批量重编 ----
+        const int changed = s->RenumberLabels();
+        r.Check(changed > 0, wxString::Format("批量重编改动了 %d 个标签", changed));
+
+        std::set<wxString> labels;
+        bool clkKept = false;
+        bool allDefault = true;
+        for (const auto& c : s->components)
+        {
+            labels.insert(c->label);
+            if (c->label == "CLK") clkKept = true;
+            const wxString prefix = CircuitSheet::LabelPrefixFor(*c->def);
+            if (!CircuitSheet::IsDefaultLabel(c->label, prefix) && c->label != "CLK") allDefault = false;
+        }
+        r.Check(labels.size() == s->components.size(), "重编后全图标签无重复");
+        r.Check(clkKept, "重编保留手改过的 CLK");
+        r.Check(allDefault, "重编后其余标签都是默认样式");
+
+        // 重编后 U 族应被压成连续的 U1 / U2 / U3 / U4（跳号被收回）
+        // 重编后 U 族应被压成连续的 U1 / U2 / U3（CLK 是手改的，不参与）
+        std::vector<int> uIndexes;
+        for (const auto& c : s->components)
+        {
+            int idx = 0;
+            if (CircuitSheet::IsDefaultLabel(c->label, "U", &idx)) uIndexes.push_back(idx);
+        }
+        std::sort(uIndexes.begin(), uIndexes.end());
+        wxString dump;
+        for (const auto& c : s->components) dump << c->label << " ";
+        r.Info("重编后标签：" + dump);
+        r.Check(uIndexes.size() == 3 && uIndexes[0] == 1 && uIndexes[1] == 2 && uIndexes[2] == 3,
+                wxString::Format("重编后 U 族被压成 U1..U3（实际 %zu 个 U 标签）", uIndexes.size()));
+
+        // 再重编一次应该零改动（幂等）
+        r.Check(s->RenumberLabels() == 0, "已是最小编号时再次重编零改动");
+
+        // ---- 粘贴时重编标签 ----
+        {
+            auto cp = Project::CreateNew(lib.get());
+            CircuitSheet* cs = cp->Top();
+            ComponentInstance* src1 = cs->AddComponent(*lib->Find("and"), Point(100, 100));
+            ComponentInstance* src2 = cs->AddComponent(*lib->Find("and"), Point(100, 220));
+            src1->selected = true;
+            src2->selected = true;
+
+            const Json fragment = Clipboard::Serialize(*cs);
+            const Clipboard::PasteResult pr =
+                Clipboard::Paste(*cs, fragment, lib.get(), Point(grid::kFine, grid::kFine));
+
+            std::set<wxString> pastedLabels;
+            wxString pasteDump;
+            for (int cid : pr.compIds)
+                if (const ComponentInstance* c = cs->FindComponent(cid))
+                {
+                    pastedLabels.insert(c->label);
+                    pasteDump << c->label << " ";
+                }
+            r.Info("粘贴出的标签：" + pasteDump);
+
+            r.Check(pastedLabels.size() == 2, wxString::Format("粘贴 2 个元件，标签各不相同（%zu 个不同）",
+                                                               pastedLabels.size()));
+            // 原件已占 U1 / U2，粘贴件应接在后面（U3 / U4）
+            r.Check(pastedLabels.count("U1") == 0 && pastedLabels.count("U2") == 0,
+                    "粘贴出的标签不与原件的 U1 / U2 重名");
+
+            // 手改过的标签在粘贴时保留
+            src1->label = "CLK";
+            const Json fragment2 = Clipboard::Serialize(*cs);
+            const Clipboard::PasteResult pr2 =
+                Clipboard::Paste(*cs, fragment2, lib.get(), Point(grid::kFine * 2, grid::kFine * 2));
+            bool clkCopied = false;
+            for (int cid : pr2.compIds)
+                if (const ComponentInstance* c = cs->FindComponent(cid))
+                    if (c->label == "CLK") clkCopied = true;
+            r.Check(clkCopied, "粘贴时保留手改过的标签 CLK");
+        }
+    }
+
     // ---------------------------------------------------------------- 撤销
     r.Section("撤销栈");
     {
