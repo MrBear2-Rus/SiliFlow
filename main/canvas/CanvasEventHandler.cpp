@@ -1,6 +1,7 @@
 #include "CanvasEventHandler.h"
 
 #include "CanvasPanel.h"
+#include "core/Align.h"
 #include "core/Clipboard.h"
 #include "core/Library.h"
 #include "core/Services.h"
@@ -1025,20 +1026,9 @@ void CanvasEventHandler::NudgeSelection(const Point& delta)
 // -----------------------------------------------------------------------------
 //  批量对齐 / 分布
 // -----------------------------------------------------------------------------
-namespace
-{
-
-/// 一组元件的并集包围盒（空集返回空矩形）。
-Rect UnionBounds(const std::vector<ComponentInstance*>& comps)
-{
-    if (comps.empty()) return Rect();
-    Rect r = comps.front()->Bounds();
-    for (size_t i = 1; i < comps.size(); ++i) r.Union(comps[i]->Bounds());
-    return r;
-}
-
-}  // namespace
-
+//  算法在 core/Align.cpp（纯逻辑，自检可直接调）；这里只负责
+//  「取选中集 → 开事务 → 应用位移 → 同步导线 → 提交」。
+// -----------------------------------------------------------------------------
 void CanvasEventHandler::AlignSelection(AlignMode mode)
 {
     CircuitSheet* sheet = Sheet();
@@ -1047,38 +1037,11 @@ void CanvasEventHandler::AlignSelection(AlignMode mode)
     const auto comps = sheet->SelectedComponents();
     if (comps.size() < 2) return;
 
-    const Rect box = UnionBounds(comps);
-    if (box.IsEmpty()) return;
-
-    // 先算好全部偏移再统一落盘：移动过程中包围盒不能变，否则会越对越歪。
-    std::vector<Point> deltas;
-    deltas.reserve(comps.size());
-    bool changed = false;
-    for (const ComponentInstance* c : comps)
-    {
-        const Rect b = c->Bounds();
-        Point d(0, 0);
-        switch (mode)
-        {
-        case AlignMode::Left:    d.x = box.GetLeft() - b.GetLeft(); break;
-        case AlignMode::HCenter: d.x = box.GetLeft() + box.GetWidth() / 2 - (b.GetLeft() + b.GetWidth() / 2); break;
-        case AlignMode::Right:   d.x = box.GetRight() - b.GetRight(); break;
-        case AlignMode::Top:     d.y = box.GetTop() - b.GetTop(); break;
-        case AlignMode::VCenter: d.y = box.GetTop() + box.GetHeight() / 2 - (b.GetTop() + b.GetHeight() / 2); break;
-        case AlignMode::Bottom:  d.y = box.GetBottom() - b.GetBottom(); break;
-        }
-        if (d.x != 0 || d.y != 0) changed = true;
-        deltas.push_back(d);
-    }
-
-    if (!changed) return;  // 已经对齐了，不留一条空事务
+    const std::vector<Point> deltas = ComputeAlignDeltas(comps, mode);
+    if (AllZero(deltas)) return;  // 已经对齐了，不留空事务
 
     BeginTransaction("对齐元件");
-    for (size_t i = 0; i < comps.size(); ++i)
-    {
-        ComponentInstance* c = comps[i];
-        c->pos = Point(c->pos.x + deltas[i].x, c->pos.y + deltas[i].y);
-    }
+    ApplyDeltas(comps, deltas);
     for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
     CommitTransaction();
 
@@ -1090,64 +1053,20 @@ void CanvasEventHandler::DistributeSelection(DistributeMode mode)
     CircuitSheet* sheet = Sheet();
     if (sheet == nullptr) return;
 
-    std::vector<ComponentInstance*> comps = sheet->SelectedComponents();
+    const auto comps = sheet->SelectedComponents();
     if (comps.size() < 3) return;
 
-    const bool horizontal = (mode == DistributeMode::Horizontal);
-
-    // 按中心坐标排序；首尾固定，中间按等间隔重排。
-    std::sort(comps.begin(), comps.end(),
-              [horizontal](const ComponentInstance* a, const ComponentInstance* b)
-              {
-                  const Point ca = a->Center();
-                  const Point cb = b->Center();
-                  if (horizontal) return ca.x != cb.x ? ca.x < cb.x : ca.y < cb.y;
-                  return ca.y != cb.y ? ca.y < cb.y : ca.x < cb.x;
-              });
-
-    const Point firstCenter = comps.front()->Center();
-    const Point lastCenter = comps.back()->Center();
-    const int span = horizontal ? (lastCenter.x - firstCenter.x) : (lastCenter.y - firstCenter.y);
-    const int slots = static_cast<int>(comps.size()) - 1;
-    if (span <= 0) return;
-
-    // 目标中心位置：按首尾中心线性插值；末项直接落到 lastCenter，避免累计误差。
-    const int first = horizontal ? firstCenter.x : firstCenter.y;
-    std::vector<Point> deltas;
-    deltas.reserve(comps.size());
-    bool changed = false;
-    for (size_t i = 0; i < comps.size(); ++i)
-    {
-        const Point c = comps[i]->Center();
-        Point d(0, 0);
-        if (i != 0 && i + 1 != comps.size())  // 首尾不动
-        {
-            const int want =
-                first + static_cast<int>(std::lround(static_cast<double>(span) * static_cast<double>(i) / slots));
-            if (horizontal)
-                d.x = want - c.x;
-            else
-                d.y = want - c.y;
-            if (d.x != 0 || d.y != 0) changed = true;
-        }
-        deltas.push_back(d);
-    }
-
-    if (!changed) return;  // 已经等距了
+    const std::vector<Point> deltas = ComputeDistributeDeltas(comps, mode);
+    if (AllZero(deltas)) return;  // 已经等距了
 
     BeginTransaction("分布元件");
-    for (size_t i = 0; i < comps.size(); ++i)
-    {
-        ComponentInstance* c = comps[i];
-        c->pos = Point(c->pos.x + deltas[i].x, c->pos.y + deltas[i].y);
-    }
+    ApplyDeltas(comps, deltas);
     for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
     CommitTransaction();
 
     m_panel->NotifyContentChanged();
 }
 
-// -----------------------------------------------------------------------------
 //  剪贴板 / 克隆
 // -----------------------------------------------------------------------------
 wxString CanvasEventHandler::SerializeSelection()

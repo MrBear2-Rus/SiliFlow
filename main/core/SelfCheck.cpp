@@ -1,5 +1,6 @@
 #include "SelfCheck.h"
 
+#include "Align.h"
 #include "Circuit.h"
 #include "Clipboard.h"
 #include "Command.h"
@@ -10,6 +11,7 @@
 
 #include <wx/string.h>
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 
@@ -227,6 +229,174 @@ int RunCoreSelfCheck(wxString* report)
     r.Check(pinsSame, wxString::Format("往返后全部引脚坐标一致（%zu 个引脚）", pinBefore.size()));
 
     r.Check(sheet->ToJson() == snapshot, "二次序列化结果与首次逐字节一致");
+
+    // ---------------------------------------------------------------- 对齐 / 分布
+    r.Section("对齐与分布");
+    {
+        // 算法在 core/Align.cpp，是纯函数，这里直接调，不需要画布。
+        // 布局：5 个尺寸不同的元件，摆成参差的位置。
+        auto alignProj = Project::CreateNew(lib.get());
+        CircuitSheet* as = alignProj->Top();
+
+        const wxString alignKinds[] = {"and", "not", "input", "led", "and3"};
+        const Point alignPos[] = {Point(100, 100), Point(260, 40), Point(420, 220), Point(180, 320),
+                                  Point(520, 160)};
+        std::vector<ComponentInstance*> five;
+        for (int i = 0; i < 5; ++i)
+            if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                five.push_back(as->AddComponent(*d, alignPos[i]));
+        r.Check(five.size() == 5, wxString::Format("对齐用例：放置 5 个元件（实际 %zu）", five.size()));
+
+        const Rect box = UnionBounds(five);
+        r.Check(!box.IsEmpty(), wxString::Format("并集包围盒 = %dx%d", box.GetWidth(), box.GetHeight()));
+
+        // ---- 6 种对齐 ----
+        struct AlignCase
+        {
+            AlignMode mode;
+            const char* what;
+        };
+        const AlignCase cases[] = {
+            {AlignMode::Left, "左对齐"},    {AlignMode::HCenter, "水平居中"}, {AlignMode::Right, "右对齐"},
+            {AlignMode::Top, "上对齐"},     {AlignMode::VCenter, "垂直居中"}, {AlignMode::Bottom, "下对齐"},
+        };
+
+        for (const AlignCase& c : cases)
+        {
+            // 每种模式都从同一份初始布局重来，互不干扰
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                    comps.push_back(s->AddComponent(*d, alignPos[i]));
+
+            const Json before = s->ToJson();
+            const std::vector<Point> deltas = ComputeAlignDeltas(comps, c.mode);
+            ApplyDeltas(comps, deltas);
+
+            const Rect b = UnionBounds(comps);
+            bool ok = true;
+            for (const ComponentInstance* comp : comps)
+            {
+                const Rect r2 = comp->Bounds();
+                switch (c.mode)
+                {
+                case AlignMode::Left:    ok = ok && r2.GetLeft() == b.GetLeft(); break;
+                case AlignMode::HCenter: ok = ok && (r2.GetLeft() + r2.GetWidth() / 2) == (b.GetLeft() + b.GetWidth() / 2); break;
+                case AlignMode::Right:   ok = ok && r2.GetRight() == b.GetRight(); break;
+                case AlignMode::Top:     ok = ok && r2.GetTop() == b.GetTop(); break;
+                case AlignMode::VCenter: ok = ok && (r2.GetTop() + r2.GetHeight() / 2) == (b.GetTop() + b.GetHeight() / 2); break;
+                case AlignMode::Bottom:  ok = ok && r2.GetBottom() == b.GetBottom(); break;
+                }
+            }
+            r.Check(ok, wxString::Format("%s：5 个元件全部对齐到包围盒对应边", c.what));
+
+            // 对齐只动一个轴，另一个轴必须原样
+            bool otherAxisKept = true;
+            for (int i = 0; i < 5; ++i)
+            {
+                const bool horizontal = (c.mode == AlignMode::Left || c.mode == AlignMode::HCenter ||
+                                         c.mode == AlignMode::Right);
+                if (horizontal && comps[i]->pos.y != alignPos[i].y) otherAxisKept = false;
+                if (!horizontal && comps[i]->pos.x != alignPos[i].x) otherAxisKept = false;
+            }
+            r.Check(otherAxisKept, wxString::Format("%s：只动一个轴，另一轴坐标不变", c.what));
+            (void)before;
+        }
+
+        // ---- 已经对齐时不再产生位移（对应「不留空撤销记录」）----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                    comps.push_back(s->AddComponent(*d, Point(200, 100 + i * 120)));
+
+            ApplyDeltas(comps, ComputeAlignDeltas(comps, AlignMode::Left));
+            const std::vector<Point> again = ComputeAlignDeltas(comps, AlignMode::Left);
+            r.Check(AllZero(again), "已左对齐后再算一次，位移全为 0（不会留下空事务）");
+        }
+
+        // ---- 少于 2 个元件：不动 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            ComponentInstance* only = p->Top()->AddComponent(*lib->Find("and"), Point(300, 300));
+            const std::vector<Point> d = ComputeAlignDeltas({only}, AlignMode::Left);
+            r.Check(d.size() == 1 && AllZero(d), "只选中 1 个元件时对齐不产生位移");
+        }
+
+        // ---- 水平等距 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            const Point spread[] = {Point(100, 100), Point(140, 100), Point(600, 100), Point(260, 100),
+                                    Point(900, 100)};
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                comps.push_back(s->AddComponent(*lib->Find("and"), spread[i]));
+
+            const int halfW = comps.front()->boxSize.x / 2;
+            const std::vector<Point> deltas = ComputeDistributeDeltas(comps, DistributeMode::Horizontal);
+            ApplyDeltas(comps, deltas);
+
+            std::vector<int> centers;
+            for (const ComponentInstance* c : comps) centers.push_back(c->Center().x);
+            std::sort(centers.begin(), centers.end());
+
+            int minGap = 0, maxGap = 0;
+            for (size_t i = 1; i < centers.size(); ++i)
+            {
+                const int gap = centers[i] - centers[i - 1];
+                if (i == 1)
+                    minGap = maxGap = gap;
+                else
+                {
+                    minGap = std::min(minGap, gap);
+                    maxGap = std::max(maxGap, gap);
+                }
+            }
+            r.Check(maxGap - minGap <= 1,
+                    wxString::Format("水平等距：相邻中心间距一致（最小 %d / 最大 %d）", minGap, maxGap));
+
+            r.Check(centers.front() == 100 + halfW && centers.back() == 900 + halfW,
+                    "水平等距：最左最右两个元件保持不动");
+        }
+
+        // ---- 垂直等距 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            const Point spread[] = {Point(100, 100), Point(100, 130), Point(100, 700), Point(100, 260),
+                                    Point(100, 1000)};
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                comps.push_back(s->AddComponent(*lib->Find("and"), spread[i]));
+
+            ApplyDeltas(comps, ComputeDistributeDeltas(comps, DistributeMode::Vertical));
+
+            std::vector<int> centers;
+            for (const ComponentInstance* c : comps) centers.push_back(c->Center().y);
+            std::sort(centers.begin(), centers.end());
+
+            bool even = true;
+            const int gap0 = centers[1] - centers[0];
+            for (size_t i = 2; i < centers.size(); ++i)
+                if (std::abs((centers[i] - centers[i - 1]) - gap0) > 1) even = false;
+            r.Check(even, "垂直等距：相邻中心间距一致");
+        }
+
+        // ---- 少于 3 个元件：不动 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+            ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(500, 100));
+            const std::vector<Point> d = ComputeDistributeDeltas({a1, a2}, DistributeMode::Horizontal);
+            r.Check(d.size() == 2 && AllZero(d), "只选中 2 个元件时分布不产生位移");
+        }
+    }
 
     // ---------------------------------------------------------------- 撤销
     r.Section("撤销栈");
