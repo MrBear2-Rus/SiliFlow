@@ -14,7 +14,7 @@
 
 #include <wx/aboutdlg.h>
 #include <wx/choice.h>
-#include <wx/clipboard.h>
+#include <wx/clipbrd.h>
 #include <wx/cursor.h>
 #include <wx/dataobj.h>
 #include <wx/dcbuffer.h>
