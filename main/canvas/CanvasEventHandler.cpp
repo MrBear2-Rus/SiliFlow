@@ -1248,6 +1248,43 @@ void CanvasEventHandler::ApplyWireProperty(int wireId, const wxString& prop, con
     m_panel->NotifyContentChanged();
 }
 
+int CanvasEventHandler::ApplySelectionProperty(const wxString& prop, const wxString& value)
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return 0;
+
+    const auto comps = sheet->SelectedComponents();
+    if (comps.empty()) return 0;
+
+    // 先试算：没有任何实际改动就不开事务，免得留一条空撤销记录。
+    bool anyDiff = false;
+    if (prop == "width")
+    {
+        long v = 0;
+        if (!value.ToLong(&v)) return 0;
+        const int w = std::clamp(static_cast<int>(v), 1, kMaxBusWidth);
+        for (ComponentInstance* c : comps)
+        {
+            if (c->width != w)
+            {
+                anyDiff = true;
+                break;
+            }
+        }
+    }
+    if (!anyDiff) return 0;
+
+    BeginTransaction("批量修改位宽");
+    const int changed = CircuitSheet::ApplyPropertyTo(comps, prop, value);
+    for (ComponentInstance* c : comps) sheet->SyncWireEndpoints(c->id);
+    CommitTransaction();
+
+    m_panel->NotifyContentChanged();
+    m_panel->NotifySelectionChanged();
+
+    return changed;
+}
+
 // -----------------------------------------------------------------------------
 //  定位 / 高亮
 // -----------------------------------------------------------------------------

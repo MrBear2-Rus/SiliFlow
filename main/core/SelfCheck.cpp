@@ -586,6 +586,39 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(desc.Contains("10px") && desc.Contains("吸附开"), "摘要包含网格档与吸附状态");
     }
 
+    // ---------------------------------------------------------------- 批量改位宽
+    r.Section("批量改位宽");
+    {
+        auto p = Project::CreateNew(lib.get());
+        CircuitSheet* s = p->Top();
+
+        ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+        ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(100, 220));
+        ComponentInstance* a3 = s->AddComponent(*lib->Find("and"), Point(100, 340));
+        std::vector<ComponentInstance*> three = {a1, a2, a3};
+
+        r.Check(a1->width == 1, "初始位宽 = 1");
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "4") == 3, "批量改位宽改动 3 个");
+        r.Check(a1->width == 4 && a2->width == 4 && a3->width == 4, "三个元件位宽都变成 4");
+
+        const int pinWidth = a1->pins.empty() ? -1 : a1->pins.front().width;
+        r.Check(pinWidth == 4, wxString::Format("引脚位宽跟着变成 4（实际 %d）", pinWidth));
+
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "4") == 0, "已全部是 4 位时再次设置，零改动");
+
+        CircuitSheet::ApplyPropertyTo(three, "width", "999");
+        r.Check(a1->width == kMaxBusWidth, wxString::Format("超范围钳到 %d", kMaxBusWidth));
+        CircuitSheet::ApplyPropertyTo(three, "width", "-5");
+        r.Check(a1->width == 1, "负位宽钳到 1");
+
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "abc") == 0, "非数字位宽不产生改动");
+        r.Check(CircuitSheet::ApplyPropertyTo({}, "width", "4") == 0, "空集合零改动");
+
+        // 标签不支持批量设置（必须唯一）
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "label", "GATE") == 0, "批量改标签被拒绝（标签必须唯一）");
+        r.Check(a1->label == "U1", wxString::Format("拒绝后标签保持原样（%s）", a1->label));
+    }
+
     // ---------------------------------------------------------------- 撤销
     r.Section("撤销栈");
     {
@@ -898,6 +931,17 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(v.Resize(8).ToUnsigned() == 10, "展宽到 8 位值不变");
         r.Check(LogicVector::FromText("11", 2).Concat(LogicVector::FromText("00", 2)).ToText() == "1100",
                 "拼接 11 + 00 = 1100");
+
+        // 文本比目标位宽短时按最高位符号扩展：
+        // 强制高电平必须是 1111 而不是 0001（后者其余位是 Z，显示成 ZZZ1）
+        r.Check(LogicVector::FromText("1", 4).ToText() == "1111", "FromText(\"1\",4) 符号扩展成 1111");
+        r.Check(LogicVector::FromText("0", 4).ToText() == "0000", "FromText(\"0\",4) 符号扩展成 0000");
+        r.Check(LogicVector::FromText("X", 4).ToText() == "XXXX", "FromText(\"X\",4) 扩展成 XXXX");
+        r.Check(LogicVector::FromText("10", 4).ToText() == "1110",
+                "FromText(\"10\",4) 符号扩展成 1110（最高位是 1 就补 1）");
+        r.Check(LogicVector::FromText("01", 4).ToText() == "0001",
+                "FromText(\"01\",4) 符号扩展成 0001（最高位是 0 就补 0）");
+        r.Check(LogicVector::FromText("1", 1).ToText() == "1", "位宽相同时不扩展");
         r.Check(LogicVector::FromInt(0xA5, 8).ToText() == "10100101", "FromInt 0xA5 → 10100101");
 
         const LogicVector ze = LogicVector::FromText("1Z");

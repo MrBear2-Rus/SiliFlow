@@ -105,6 +105,10 @@ public:
     /// 属性面板下发的导线属性修改（自带事务）
     void ApplyWireProperty(int wireId, const wxString& prop, const wxString& value);
 
+    /// 批量修改当前选中元件的属性（多选页只用于 width）。
+    /// 整批只记一步撤销；没有选中或没有实际改动时不留空事务。返回改动个数。
+    int ApplySelectionProperty(const wxString& prop, const wxString& value);
+
     // ---- 剪贴板（系统剪贴板在 app/ 层，这里只收发 JSON 片段）----
     /// 把当前选中集序列化为片段 JSON 字符串；无选中返回空串。
     wxString SerializeSelection();

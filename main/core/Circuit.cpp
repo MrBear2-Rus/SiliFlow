@@ -186,6 +186,39 @@ int CircuitSheet::RenumberLabels()
     return changed;
 }
 
+int CircuitSheet::ApplyPropertyTo(const std::vector<ComponentInstance*>& comps, const wxString& prop,
+                                  const wxString& value)
+{
+    if (comps.empty()) return 0;
+
+    // 位宽先解析一次，避免循环里反复 ToLong
+    int width = 0;
+    if (prop == "width")
+    {
+        long v = 0;
+        if (!value.ToLong(&v)) return 0;
+        width = static_cast<int>(v);
+        if (width < 1) width = 1;
+        if (width > kMaxBusWidth) width = kMaxBusWidth;
+    }
+    else
+    {
+        return 0;  // 标签必须唯一，不支持批量设置；其它属性也不开放
+    }
+
+    int changed = 0;
+    for (ComponentInstance* c : comps)
+    {
+        if (c == nullptr) continue;
+        if (c->width == width) continue;
+
+        c->width = width;
+        if (c->def != nullptr) c->Rebuild(*c->def);  // 引脚位宽跟着重新解析
+        ++changed;
+    }
+    return changed;
+}
+
 // -----------------------------------------------------------------------------
 //  命中测试
 // -----------------------------------------------------------------------------

@@ -841,6 +841,17 @@ void MainFrame::WireServices()
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->ApplyWireProperty(wireId, prop, value);
     };
 
+    m_ctx.editSelection = [this](const wxString& prop, const wxString& value) -> int
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas()))
+        {
+            const int changed = h->ApplySelectionProperty(prop, value);
+            if (changed > 0) m_ctx.NotifyUndoStateChanged();
+            return changed;
+        }
+        return 0;
+    };
+
     m_ctx.cmdHighlightNet = [this](const wxString& netName)
     {
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->HighlightNet(netName);
@@ -875,16 +886,22 @@ void MainFrame::WireServices()
 
     m_ctx.cmdSimTogglePin = [this](int compId)
     {
-        if (!m_ctx.Sim().TogglePin(compId)) return;
+        if (!m_ctx.Sim().TogglePin(compId))
+        {
+            m_ctx.Log(wxString::Format("翻转失败：元件 #%d 不是可翻转的输入端口。", compId));
+            return;
+        }
 
         const sim::SimEngine& eng = m_ctx.Sim();
         const CircuitSheet* sheet = ActiveSheet();
         const ComponentInstance* c = sheet == nullptr ? nullptr : sheet->FindComponent(compId);
 
+        // 用整条引脚的位向量显示（多位时是 1010 而不是单个 0）
+        const LogicVector v = eng.PinValue(compId, 0);
         m_ctx.Log(wxString::Format("翻转 %s → %s",
                                    c == nullptr ? wxString::Format("#%d", compId)
                                                 : (c->label.IsEmpty() ? c->defType : c->label),
-                                   LogicSignalName(eng.PinSignal(compId, 0))));
+                                   v.ToText()));
         RefreshSimViews();
     };
 
@@ -893,9 +910,15 @@ void MainFrame::WireServices()
         sim::SimEngine& eng = m_ctx.Sim();
 
         if (level.IsEmpty())
+        {
             eng.ClearForced(compId);
+        }
         else
-            eng.SetForced(compId, LogicVector::FromText(level));
+        {
+            // 按引脚位宽展开：4 位元件设「高电平」得到 1111，而不是 1（其余位会变成 Z）。
+            const int w = eng.PinWidth(compId, 0);
+            eng.SetForced(compId, LogicVector::FromText(level, w));
+        }
 
         RefreshSimViews();
 

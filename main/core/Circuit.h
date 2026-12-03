@@ -88,6 +88,11 @@ public:
     /// 用户手改过的标签不动；重编结果同样跳号不复用。
     int RenumberLabels();
 
+    /// 给一组元件设置同一个属性值。prop 目前只支持 "width"（标签需唯一，不支持批量设置）。
+    /// 返回实际改动的个数（已经等于目标值的跳过，方便调用方判断要不要记撤销）。
+    static int ApplyPropertyTo(const std::vector<ComponentInstance*>& comps, const wxString& prop,
+                               const wxString& value);
+
     // ---- 命中测试 ----
     /// 返回优先级最高的对象：先找引脚（更容易点中），再找本体。
     /// whichPin 非空时写出命中的引脚下标。

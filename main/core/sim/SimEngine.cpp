@@ -680,8 +680,21 @@ LogicVector SimEngine::PinValue(int compId, int pinIndex) const
     EnsureBuilt();
 
     const int net = NetOfPin(compId, pinIndex);
-    if (net < 0 || net >= static_cast<int>(m_netValue.size())) return LogicVector(1);
-    return m_netValue[net];
+    if (net >= 0 && net < static_cast<int>(m_netValue.size())) return m_netValue[net];
+
+    // 引脚不在任何网络上（孤立元件 / 没接线）：
+    // 驱动源自己记着强制值，这里要把它吐出来，否则点翻转之后界面仍显示 Z。
+    const auto it = m_forced.find(compId);
+    if (it != m_forced.end())
+    {
+        const CompState* cs = CompOf(compId);
+        const int w = (cs != nullptr && pinIndex >= 0 && pinIndex < static_cast<int>(cs->outPins.size()))
+                          ? cs->outPins[pinIndex].Width()
+                          : 1;
+        return it->second.Resize(w);
+    }
+
+    return LogicVector(1);
 }
 
 LogicSignal SimEngine::PinSignal(int compId, int pinIndex) const

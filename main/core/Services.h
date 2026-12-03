@@ -79,6 +79,10 @@ struct Services
     /// 修改导线属性：prop ∈ { "signal" }
     std::function<void(int wireId, const wxString& prop, const wxString& value)> editWire;
 
+    /// 批量修改选中元件的某个属性（多选时属性面板用，目前只用于 width）。
+    /// 整批只记一步撤销。返回实际改动个数。
+    std::function<int(const wxString& prop, const wxString& value)> editSelection;
+
     std::function<void()> cmdRotate;
     std::function<void()> cmdMirror;
     std::function<void()> cmdDelete;
@@ -122,6 +126,11 @@ struct Services
     void EditWire(int wireId, const wxString& prop, const wxString& value) const
     {
         if (editWire) editWire(wireId, prop, value);
+    }
+    /// 批量改属性，返回实际改动个数（属性面板用来写「已修改 N 个」的日志）。
+    int EditSelectionCount(const wxString& prop, const wxString& value) const
+    {
+        return editSelection ? editSelection(prop, value) : 0;
     }
     void Rotate() const
     {
