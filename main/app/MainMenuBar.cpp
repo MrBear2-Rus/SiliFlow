@@ -32,6 +32,21 @@ wxMenuBar* CreateMainMenuBar()
     edit->Append(ID_EDIT_CLONE, "就地克隆\tCtrl+D", "在当前选中集旁复制一份（不进剪贴板）");
     edit->Append(wxID_DELETE, "删除\tDel");
     edit->AppendSeparator();
+
+    auto* align = new wxMenu;
+    align->Append(ID_ALIGN_LEFT, "左对齐", "把所有选中元件的左边缘对到最左那个");
+    align->Append(ID_ALIGN_HCENTER, "水平居中", "把所有选中元件的垂直中轴对到包围盒中线");
+    align->Append(ID_ALIGN_RIGHT, "右对齐", "把所有选中元件的右边缘对到最右那个");
+    align->AppendSeparator();
+    align->Append(ID_ALIGN_TOP, "上对齐", "把所有选中元件的上边缘对到最上那个");
+    align->Append(ID_ALIGN_VCENTER, "垂直居中", "把所有选中元件的水平中轴对到包围盒中线");
+    align->Append(ID_ALIGN_BOTTOM, "下对齐", "把所有选中元件的下边缘对到最下那个");
+    align->AppendSeparator();
+    align->Append(ID_DISTRIBUTE_HORIZONTAL, "水平等距", "首尾不动，中间元件按中心水平等间隔重排");
+    align->Append(ID_DISTRIBUTE_VERTICAL, "垂直等距", "首尾不动，中间元件按中心垂直等间隔重排");
+    edit->AppendSubMenu(align, "对齐与分布");
+    edit->AppendSeparator();
+
     edit->Append(wxID_SELECTALL, "全选\tCtrl+A");
     edit->AppendSeparator();
     edit->Append(wxID_PREFERENCES, "偏好设置…");

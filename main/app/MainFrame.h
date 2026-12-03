@@ -124,6 +124,8 @@ private:
     void OnEditClone(wxCommandEvent& event);
     void OnEditDelete(wxCommandEvent& event);
     void OnEditSelectAll(wxCommandEvent& event);
+    void OnEditAlign(wxCommandEvent& event);
+    void OnEditDistribute(wxCommandEvent& event);
     void OnEditNotImplemented(wxCommandEvent& event);
     void OnUpdateEdit(wxUpdateUIEvent& event);
 

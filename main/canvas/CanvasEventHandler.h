@@ -89,6 +89,13 @@ public:
     void MirrorSelection();
     void NudgeSelection(const Point& delta);
 
+    /// 批量对齐：基于选中元件的包围盒算偏移，整批移动。
+    /// 少于 2 个元件时什么都不做；整批移动只记一步撤销。
+    void AlignSelection(AlignMode mode);
+    /// 批量分布：水平 / 垂直等距，首尾不动。
+    /// 少于 3 个元件时什么都不做（中间没有可分配的对象）。
+    void DistributeSelection(DistributeMode mode);
+
     /// 属性面板下发的元件属性修改（自带事务）
     void ApplyComponentProperty(int compId, const wxString& prop, const wxString& value);
     /// 属性面板下发的导线属性修改（自带事务）

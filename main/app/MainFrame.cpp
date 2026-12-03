@@ -809,6 +809,16 @@ void MainFrame::WireServices()
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->SelectAll();
     };
 
+    m_ctx.cmdAlign = [this](AlignMode mode)
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->AlignSelection(mode);
+    };
+
+    m_ctx.cmdDistribute = [this](DistributeMode mode)
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->DistributeSelection(mode);
+    };
+
     m_ctx.editComponent = [this](int compId, const wxString& prop, const wxString& value)
     {
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->ApplyComponentProperty(compId, prop, value);
@@ -906,6 +916,8 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_MENU, &MainFrame::OnEditClone, this, ID_EDIT_CLONE);
     Bind(wxEVT_MENU, &MainFrame::OnEditDelete, this, wxID_DELETE);
     Bind(wxEVT_MENU, &MainFrame::OnEditSelectAll, this, wxID_SELECTALL);
+    Bind(wxEVT_MENU, &MainFrame::OnEditAlign, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
+    Bind(wxEVT_MENU, &MainFrame::OnEditDistribute, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
     Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PREFERENCES);
 
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_CUT);
@@ -913,6 +925,8 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_PASTE);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_DELETE);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_EDIT_CLONE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
 
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomIn, this, ID_VIEW_ZOOM_IN);
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomOut, this, ID_VIEW_ZOOM_OUT);
@@ -1412,6 +1426,20 @@ void MainFrame::OnUpdateEdit(wxUpdateUIEvent& event)
     case wxID_PASTE:
         event.Enable(hasSheet);
         break;
+    case ID_ALIGN_LEFT:
+    case ID_ALIGN_HCENTER:
+    case ID_ALIGN_RIGHT:
+    case ID_ALIGN_TOP:
+    case ID_ALIGN_VCENTER:
+    case ID_ALIGN_BOTTOM:
+        // 对齐至少要两个元件才有意义
+        event.Enable(hasSheet && sheet->SelectedComponents().size() >= 2);
+        break;
+    case ID_DISTRIBUTE_HORIZONTAL:
+    case ID_DISTRIBUTE_VERTICAL:
+        // 分布至少要三个（中间才有可分配的对象）
+        event.Enable(hasSheet && sheet->SelectedComponents().size() >= 3);
+        break;
     default:
         break;
     }
@@ -1425,6 +1453,57 @@ void MainFrame::OnEditDelete(wxCommandEvent& WXUNUSED(event))
 void MainFrame::OnEditSelectAll(wxCommandEvent& WXUNUSED(event))
 {
     m_ctx.SelectAll();
+}
+
+void MainFrame::OnEditAlign(wxCommandEvent& event)
+{
+    const int id = event.GetId();
+
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        AlignMode mode = AlignMode::Left;
+        switch (id)
+        {
+        case ID_ALIGN_LEFT:    mode = AlignMode::Left; break;
+        case ID_ALIGN_HCENTER: mode = AlignMode::HCenter; break;
+        case ID_ALIGN_RIGHT:   mode = AlignMode::Right; break;
+        case ID_ALIGN_TOP:     mode = AlignMode::Top; break;
+        case ID_ALIGN_VCENTER: mode = AlignMode::VCenter; break;
+        case ID_ALIGN_BOTTOM:  mode = AlignMode::Bottom; break;
+        default: return;
+        }
+        handler->AlignSelection(mode);
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    // 没有活动画布时退回 Services 回调（保持与其它命令同一条路径）
+    switch (id)
+    {
+    case ID_ALIGN_LEFT:    m_ctx.Align(AlignMode::Left); break;
+    case ID_ALIGN_HCENTER: m_ctx.Align(AlignMode::HCenter); break;
+    case ID_ALIGN_RIGHT:   m_ctx.Align(AlignMode::Right); break;
+    case ID_ALIGN_TOP:     m_ctx.Align(AlignMode::Top); break;
+    case ID_ALIGN_VCENTER: m_ctx.Align(AlignMode::VCenter); break;
+    case ID_ALIGN_BOTTOM:  m_ctx.Align(AlignMode::Bottom); break;
+    default: break;
+    }
+}
+
+void MainFrame::OnEditDistribute(wxCommandEvent& event)
+{
+    const int id = event.GetId();
+    const DistributeMode mode =
+        (id == ID_DISTRIBUTE_VERTICAL) ? DistributeMode::Vertical : DistributeMode::Horizontal;
+
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        handler->DistributeSelection(mode);
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    m_ctx.Distribute(mode);
 }
 
 void MainFrame::OnEditNotImplemented(wxCommandEvent& event)

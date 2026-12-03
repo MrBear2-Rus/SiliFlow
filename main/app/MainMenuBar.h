@@ -21,6 +21,16 @@ enum MenuId
     // ---- 编辑（标准 wxID_CUT/COPY/PASTE/DELETE 之外的部分）----
     ID_EDIT_CLONE,
 
+    // ---- 对齐与分布 ----
+    ID_ALIGN_LEFT,
+    ID_ALIGN_HCENTER,
+    ID_ALIGN_RIGHT,
+    ID_ALIGN_TOP,
+    ID_ALIGN_VCENTER,
+    ID_ALIGN_BOTTOM,
+    ID_DISTRIBUTE_HORIZONTAL,
+    ID_DISTRIBUTE_VERTICAL,
+
     // ---- 视图 ----
     ID_VIEW_ZOOM_IN,
     ID_VIEW_ZOOM_OUT,

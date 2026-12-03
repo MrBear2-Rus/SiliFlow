@@ -11,6 +11,8 @@
 
 #include <wx/string.h>
 
+#include "Types.h"
+
 #include <functional>
 
 namespace sf
@@ -83,6 +85,11 @@ struct Services
     std::function<void()> cmdSelectAll;
     std::function<void(const wxString& type)> cmdBeginPlacement;
 
+    /// 批量对齐 / 分布。由 MainFrame 注入、转发到当前画布；
+    /// 菜单在 panels/ 与 app/ 里，因此这里不 include canvas。
+    std::function<void(AlignMode mode)> cmdAlign;
+    std::function<void(DistributeMode mode)> cmdDistribute;
+
     /// 把某个网络对应的导线高亮并滚动到视野中央（波形 ↔ 画布联动）
     std::function<void(const wxString& netName)> cmdHighlightNet;
 
@@ -132,6 +139,14 @@ struct Services
     void BeginPlacement(const wxString& type) const
     {
         if (cmdBeginPlacement) cmdBeginPlacement(type);
+    }
+    void Align(AlignMode mode) const
+    {
+        if (cmdAlign) cmdAlign(mode);
+    }
+    void Distribute(DistributeMode mode) const
+    {
+        if (cmdDistribute) cmdDistribute(mode);
     }
     void HighlightNet(const wxString& netName) const
     {
