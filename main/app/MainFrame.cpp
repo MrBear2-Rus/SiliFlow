@@ -14,7 +14,9 @@
 
 #include <wx/aboutdlg.h>
 #include <wx/choice.h>
+#include <wx/clipboard.h>
 #include <wx/cursor.h>
+#include <wx/dataobj.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcclient.h>
 #include <wx/filedlg.h>
@@ -44,6 +46,32 @@ namespace
 CanvasEventHandler* HandlerOf(CanvasPanel* canvas)
 {
     return canvas == nullptr ? nullptr : canvas->Handler();
+}
+
+/// 把文本写进系统剪贴板。wxClipboard 的存取集中在 app 层，core 只处理 JSON 片段。
+bool WriteClipboardText(const wxString& text)
+{
+    if (!wxTheClipboard->Open()) return false;
+
+    wxTheClipboard->Clear();
+    const bool ok = wxTheClipboard->SetData(new wxTextDataObject(text));
+    wxTheClipboard->Close();
+    return ok;
+}
+
+/// 从系统剪贴板读出文本；没有文本时返回空串。
+wxString ReadClipboardText()
+{
+    wxString text;
+    if (!wxTheClipboard->Open()) return text;
+
+    if (wxTheClipboard->IsSupported(wxDF_UNICODETEXT) || wxTheClipboard->IsSupported(wxDF_TEXT))
+    {
+        wxTextDataObject data;
+        if (wxTheClipboard->GetData(data)) text = data.GetText();
+    }
+    wxTheClipboard->Close();
+    return text;
 }
 
 /// 节拍频率菜单项 → Hz
@@ -872,12 +900,19 @@ void MainFrame::BindMenuHandlers()
 
     Bind(wxEVT_MENU, &MainFrame::OnEditUndo, this, wxID_UNDO);
     Bind(wxEVT_MENU, &MainFrame::OnEditRedo, this, wxID_REDO);
+    Bind(wxEVT_MENU, &MainFrame::OnEditCut, this, wxID_CUT);
+    Bind(wxEVT_MENU, &MainFrame::OnEditCopy, this, wxID_COPY);
+    Bind(wxEVT_MENU, &MainFrame::OnEditPaste, this, wxID_PASTE);
+    Bind(wxEVT_MENU, &MainFrame::OnEditClone, this, ID_EDIT_CLONE);
     Bind(wxEVT_MENU, &MainFrame::OnEditDelete, this, wxID_DELETE);
     Bind(wxEVT_MENU, &MainFrame::OnEditSelectAll, this, wxID_SELECTALL);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_CUT);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_COPY);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PASTE);
     Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PREFERENCES);
+
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_CUT);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_COPY);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_PASTE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_DELETE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_EDIT_CLONE);
 
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomIn, this, ID_VIEW_ZOOM_IN);
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomOut, this, ID_VIEW_ZOOM_OUT);
@@ -1288,6 +1323,100 @@ void MainFrame::OnEditRedo(wxCommandEvent& WXUNUSED(event))
     m_ctx.NotifyUndoStateChanged();
 }
 
+void MainFrame::OnEditCopy(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const wxString json = handler->SerializeSelection();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("没有选中的元件可复制。");
+        return;
+    }
+
+    if (!WriteClipboardText(json))
+    {
+        m_ctx.Log("无法写入系统剪贴板。");
+        return;
+    }
+    m_ctx.Log("已复制到剪贴板。");
+}
+
+void MainFrame::OnEditCut(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    CircuitSheet* sheet = ActiveSheet();
+    if (handler == nullptr || sheet == nullptr || sheet->SelectionCount() == 0) return;
+
+    const wxString json = handler->SerializeSelection();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("没有选中的元件可剪切。");
+        return;
+    }
+
+    if (!WriteClipboardText(json))
+    {
+        m_ctx.Log("无法写入系统剪贴板，剪切已取消。");
+        return;
+    }
+
+    // 复制完成后再删除；删除自带事务，整段剪切只记一步撤销
+    handler->DeleteSelection();
+    m_ctx.Log("已剪切到剪贴板。");
+}
+
+void MainFrame::OnEditPaste(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const wxString json = ReadClipboardText();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("剪贴板为空。");
+        return;
+    }
+
+    const int pasted = handler->PasteFragment(json);
+    if (pasted == 0)
+        m_ctx.Log("剪贴板里没有可粘贴的元件。");
+    else
+        m_ctx.Log(wxString::Format("已粘贴 %d 个元件。", pasted));
+}
+
+void MainFrame::OnEditClone(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const int cloned = handler->CloneSelection();
+    if (cloned > 0) m_ctx.Log(wxString::Format("已克隆 %d 个元件。", cloned));
+}
+
+void MainFrame::OnUpdateEdit(wxUpdateUIEvent& event)
+{
+    const CircuitSheet* sheet = ActiveSheet();
+    const bool hasSheet = sheet != nullptr;
+    const bool hasSelection = hasSheet && sheet->SelectionCount() > 0;
+
+    switch (event.GetId())
+    {
+    case wxID_CUT:
+    case wxID_COPY:
+    case wxID_DELETE:
+    case ID_EDIT_CLONE:
+        event.Enable(hasSelection);
+        break;
+    case wxID_PASTE:
+        event.Enable(hasSheet);
+        break;
+    default:
+        break;
+    }
+}
+
 void MainFrame::OnEditDelete(wxCommandEvent& WXUNUSED(event))
 {
     m_ctx.Delete();
@@ -1301,7 +1430,7 @@ void MainFrame::OnEditSelectAll(wxCommandEvent& WXUNUSED(event))
 void MainFrame::OnEditNotImplemented(wxCommandEvent& event)
 {
     wxUnusedVar(event);
-    m_ctx.Log("该功能尚未实现（骨架版暂只提供删除与全选）。");
+    m_ctx.Log("该功能尚未实现。");
 }
 
 // =============================================================================

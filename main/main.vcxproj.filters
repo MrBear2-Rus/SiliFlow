@@ -49,6 +49,9 @@
     <ClCompile Include="core\Command.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="core\Clipboard.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="core\SelfCheck.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -139,6 +142,9 @@
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Command.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Clipboard.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\SelfCheck.h">

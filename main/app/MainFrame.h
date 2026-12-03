@@ -118,9 +118,14 @@ private:
     // ---- 编辑 ----
     void OnEditUndo(wxCommandEvent& event);
     void OnEditRedo(wxCommandEvent& event);
+    void OnEditCut(wxCommandEvent& event);
+    void OnEditCopy(wxCommandEvent& event);
+    void OnEditPaste(wxCommandEvent& event);
+    void OnEditClone(wxCommandEvent& event);
     void OnEditDelete(wxCommandEvent& event);
     void OnEditSelectAll(wxCommandEvent& event);
     void OnEditNotImplemented(wxCommandEvent& event);
+    void OnUpdateEdit(wxUpdateUIEvent& event);
 
     // ---- 视图 ----
     void OnViewZoomIn(wxCommandEvent& event);

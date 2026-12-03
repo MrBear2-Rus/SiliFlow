@@ -1,6 +1,7 @@
 #include "CanvasEventHandler.h"
 
 #include "CanvasPanel.h"
+#include "core/Clipboard.h"
 #include "core/Library.h"
 #include "core/Services.h"
 #include "core/sim/SimEngine.h"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 
 namespace sf
 {
@@ -1014,6 +1016,81 @@ void CanvasEventHandler::NudgeSelection(const Point& delta)
     CommitTransaction();
 
     m_panel->NotifyContentChanged();
+}
+
+// -----------------------------------------------------------------------------
+//  剪贴板 / 克隆
+// -----------------------------------------------------------------------------
+wxString CanvasEventHandler::SerializeSelection()
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return wxString();
+
+    const Json fragment = Clipboard::Serialize(*sheet);
+    if (!Clipboard::HasContent(fragment)) return wxString();
+
+    return FromUtf8(fragment.dump());
+}
+
+int CanvasEventHandler::PasteFragmentJson(const Json& fragment, const wxString& txName)
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr || m_panel == nullptr) return 0;
+    if (!Clipboard::HasContent(fragment)) return 0;
+
+    Services* svc = m_panel->GetServices();
+    const Point offset(grid::kFine, grid::kFine);  // 默认偏移一个细网格，避免与原图完全重叠
+
+    BeginTransaction(txName);
+    const Clipboard::PasteResult result =
+        Clipboard::Paste(*sheet, fragment, svc ? svc->library : nullptr, offset);
+    CommitTransaction();
+
+    if (result.compIds.empty() && result.wireIds.empty()) return 0;
+
+    // 选中粘贴出来的对象，便于立即拖动
+    sheet->ClearSelection();
+    for (int id : result.compIds)
+        if (ComponentInstance* c = sheet->FindComponent(id)) c->selected = true;
+    for (int id : result.wireIds)
+        if (Wire* w = sheet->FindWire(id)) w->selected = true;
+
+    m_panel->NotifyContentChanged();
+    m_panel->NotifySelectionChanged();
+    m_panel->NotifyUndoStateChanged();
+
+    return static_cast<int>(result.compIds.size());
+}
+
+int CanvasEventHandler::PasteFragment(const wxString& json)
+{
+    if (json.IsEmpty()) return 0;
+
+    Json fragment;
+    try
+    {
+        fragment = Json::parse(ToUtf8(json));
+    }
+    catch (const std::exception&)
+    {
+        if (m_panel != nullptr)
+            if (Services* svc = m_panel->GetServices())
+                svc->Log("剪贴板内容不是有效的 SiliFlow 片段，已忽略。");
+        return 0;
+    }
+
+    return PasteFragmentJson(fragment, "粘贴");
+}
+
+int CanvasEventHandler::CloneSelection()
+{
+    CircuitSheet* sheet = Sheet();
+    if (sheet == nullptr) return 0;
+
+    const Json fragment = Clipboard::Serialize(*sheet);
+    if (!Clipboard::HasContent(fragment)) return 0;
+
+    return PasteFragmentJson(fragment, "克隆");
 }
 
 // -----------------------------------------------------------------------------

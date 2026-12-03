@@ -29,6 +29,7 @@ wxMenuBar* CreateMainMenuBar()
     edit->Append(wxID_CUT, "剪切\tCtrl+X");
     edit->Append(wxID_COPY, "复制\tCtrl+C");
     edit->Append(wxID_PASTE, "粘贴\tCtrl+V");
+    edit->Append(ID_EDIT_CLONE, "就地克隆\tCtrl+D", "在当前选中集旁复制一份（不进剪贴板）");
     edit->Append(wxID_DELETE, "删除\tDel");
     edit->AppendSeparator();
     edit->Append(wxID_SELECTALL, "全选\tCtrl+A");

@@ -30,6 +30,7 @@
     <ClCompile Include="core\Library.cpp" />
     <ClCompile Include="core\Project.cpp" />
     <ClCompile Include="core\Command.cpp" />
+    <ClCompile Include="core\Clipboard.cpp" />
     <ClCompile Include="core\SelfCheck.cpp" />
     <ClCompile Include="core\TextConv.cpp" />
     <!-- L2 core/sim -->
@@ -69,6 +70,7 @@
     <ClInclude Include="core\Library.h" />
     <ClInclude Include="core\Project.h" />
     <ClInclude Include="core\Command.h" />
+    <ClInclude Include="core\Clipboard.h" />
     <ClInclude Include="core\SelfCheck.h" />
     <ClInclude Include="core\TextConv.h" />
     <!-- L2 core/sim -->

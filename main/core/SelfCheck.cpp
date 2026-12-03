@@ -1,6 +1,7 @@
 #include "SelfCheck.h"
 
 #include "Circuit.h"
+#include "Clipboard.h"
 #include "Command.h"
 #include "Library.h"
 #include "Project.h"
@@ -10,6 +11,7 @@
 #include <wx/string.h>
 
 #include <cmath>
+#include <set>
 
 namespace sf
 {
@@ -550,6 +552,148 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(LogicVector::ResolveDrivers({LogicVector::FromText("0"), LogicVector::FromText("1")}, 1) ==
                     LogicVector::FromText("X"),
                 "驱动归并：0 + 1 = X");
+    }
+
+    // ---------------------------------------------------------------- 剪贴板
+    r.Section("剪贴板：复制 / 粘贴");
+    {
+        auto clipProj = Project::CreateNew(lib.get());
+        CircuitSheet* cs = clipProj->Top();
+
+        const auto setWidth = [](ComponentInstance* c, int w)
+        {
+            c->width = w;
+            if (c->def != nullptr) c->Rebuild(*c->def);
+        };
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            return cs->AddWire(ea, eb);
+        };
+
+        // 3 个元件 + 2 根内部导线，其中一个元件是 4 位宽
+        ComponentInstance* in = cs->AddComponent(*lib->Find("input"), Point(80, 100));
+        ComponentInstance* ga = cs->AddComponent(*lib->Find("and"), Point(300, 100));
+        ComponentInstance* out = cs->AddComponent(*lib->Find("output"), Point(520, 100));
+        setWidth(in, 4);
+        setWidth(ga, 4);
+        setWidth(out, 4);
+
+        // input 引脚 0 = Y；and 引脚 0=A、1=B、2=Y；output 引脚 0 = A
+        link(in, 0, ga, 0);
+        link(ga, 2, out, 0);
+
+        const size_t compsBefore = cs->components.size();
+        const size_t wiresBefore = cs->wires.size();
+        const int inputId = in->id;
+
+        // 只选中元件：验证「两端都在选中集内」的导线自动随行
+        for (auto& c : cs->components) c->selected = true;
+
+        const Json fragment = Clipboard::Serialize(*cs);
+        r.Check(Clipboard::HasContent(fragment), "选中 3 个元件可序列化为非空片段");
+        r.Check(Has(fragment, "components") && fragment["components"].size() == 3,
+                wxString::Format("片段含元件 %zu 个（期望 3）",
+                                 Has(fragment, "components") ? fragment["components"].size() : 0));
+        r.Check(Has(fragment, "wires") && fragment["wires"].size() == 2,
+                wxString::Format("片段含两端都在选中集内的导线 %zu 根（期望 2）",
+                                 Has(fragment, "wires") ? fragment["wires"].size() : 0));
+
+        // 字段完备性：元件带全 defType/pos/rotation/mirrored/label/value/width，
+        // 导线带 strokeWidth 与控制点
+        {
+            bool fieldsOk = false;
+            if (Has(fragment, "components") && !fragment["components"].empty())
+            {
+                const Json& ce = fragment["components"][0];
+                fieldsOk = Has(ce, "defType") && Has(ce, "pos") && Has(ce, "rotation") &&
+                           Has(ce, "mirrored") && Has(ce, "label") && Has(ce, "value") &&
+                           Has(ce, "width");
+            }
+            bool wireFieldsOk = false;
+            if (Has(fragment, "wires") && !fragment["wires"].empty())
+            {
+                const Json& we = fragment["wires"][0];
+                wireFieldsOk = Has(we, "strokeWidth") && Has(we, "points") && !we["points"].empty();
+            }
+            r.Check(fieldsOk && wireFieldsOk,
+                    "片段字段完备（defType/pos/rotation/mirrored/label/value/width + "
+                    "strokeWidth/points）");
+        }
+
+        const Clipboard::PasteResult pr =
+            Clipboard::Paste(*cs, fragment, lib.get(), Point(grid::kFine, grid::kFine));
+
+        r.Check(cs->components.size() == compsBefore * 2,
+                wxString::Format("粘贴后元件数翻倍 %zu → %zu", compsBefore, cs->components.size()));
+        r.Check(cs->wires.size() == wiresBefore * 2,
+                wxString::Format("粘贴后导线数翻倍 %zu → %zu", wiresBefore, cs->wires.size()));
+
+        // 自检 1：全图 id 不冲突
+        {
+            std::set<int> compIds, wireIds;
+            bool unique = true;
+            for (const auto& c : cs->components)
+                if (!compIds.insert(c->id).second) unique = false;
+            for (const auto& w : cs->wires)
+                if (!wireIds.insert(w->id).second) unique = false;
+            r.Check(unique, wxString::Format("粘贴后全图 id 唯一（元件 %zu / 导线 %zu）",
+                                             cs->components.size(), cs->wires.size()));
+        }
+
+        // 自检 2：内部导线连接关系保持 —— 粘贴出的导线两端都接在粘贴出的元件上
+        {
+            std::set<int> pastedComps(pr.compIds.begin(), pr.compIds.end());
+            bool connected = pr.wireIds.size() == 2;
+            for (int wid : pr.wireIds)
+            {
+                const Wire* w = cs->FindWire(wid);
+                if (w == nullptr || !w->left.Attached() || !w->right.Attached() ||
+                    pastedComps.count(w->left.compId) == 0 ||
+                    pastedComps.count(w->right.compId) == 0)
+                    connected = false;
+            }
+            r.Check(connected, "粘贴出的导线两端都接在粘贴出的元件上（连接关系保持）");
+        }
+
+        // 自检 3：位宽不丢 —— 粘贴出的 4 位元件仍是 4 位
+        {
+            bool widthKept = true;
+            int found = 0;
+            for (int cid : pr.compIds)
+            {
+                const ComponentInstance* c = cs->FindComponent(cid);
+                if (c != nullptr && c->defType == "input")
+                {
+                    ++found;
+                    if (c->width != 4) widthKept = false;
+                }
+            }
+            r.Check(widthKept && found == 1,
+                    wxString::Format("粘贴出的 input 位宽保持 4（找到 %d 个）", found));
+        }
+
+        // 粘贴位置带网格偏移，不与原件完全重叠
+        {
+            const ComponentInstance* orig = cs->FindComponent(inputId);
+            const ComponentInstance* copy = nullptr;
+            for (int cid : pr.compIds)
+            {
+                const ComponentInstance* c = cs->FindComponent(cid);
+                if (c != nullptr && c->defType == "input" && c != orig) copy = c;
+            }
+            r.Check(orig != nullptr && copy != nullptr && copy->pos != orig->pos,
+                    "粘贴件带网格偏移，不与原元件重合");
+        }
     }
 
     // ---------------------------------------------------------------- 汇总

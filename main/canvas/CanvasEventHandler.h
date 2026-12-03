@@ -94,6 +94,14 @@ public:
     /// 属性面板下发的导线属性修改（自带事务）
     void ApplyWireProperty(int wireId, const wxString& prop, const wxString& value);
 
+    // ---- 剪贴板（系统剪贴板在 app/ 层，这里只收发 JSON 片段）----
+    /// 把当前选中集序列化为片段 JSON 字符串；无选中返回空串。
+    wxString SerializeSelection();
+    /// 把片段 JSON 粘贴进图纸（一次事务、粘贴后选中新对象）。返回粘贴的元件数。
+    int PasteFragment(const wxString& json);
+    /// 就地克隆当前选中集（复用粘贴逻辑，但不经过系统剪贴板）。返回克隆的元件数。
+    int CloneSelection();
+
     /// 选中并滚动到某个元件（树面板双击定位）
     void FocusComponent(int compId);
     /// 高亮某个网络的全部导线（网络树 / 波形联动）
@@ -118,6 +126,10 @@ private:
 
     void RefreshHover(const Point& canvasPos);
     void ResetTransientState();
+
+    /// 粘贴实现：SerializeSelection / PasteFragment / CloneSelection 共用。
+    /// txName 是撤销栈里显示的事务名（「粘贴」/「克隆」）。
+    int PasteFragmentJson(const Json& fragment, const wxString& txName);
 
     // ---- 各工具的处理 ----
     void HandleSelectDown(const Point& canvasPos, bool shift);

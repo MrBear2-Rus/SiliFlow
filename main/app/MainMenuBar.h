@@ -18,6 +18,9 @@ enum MenuId
     ID_FILE_OPEN_VCD = wxID_HIGHEST + 2000,
     ID_FILE_RECENT_CLEAR,
 
+    // ---- 编辑（标准 wxID_CUT/COPY/PASTE/DELETE 之外的部分）----
+    ID_EDIT_CLONE,
+
     // ---- 视图 ----
     ID_VIEW_ZOOM_IN,
     ID_VIEW_ZOOM_OUT,
