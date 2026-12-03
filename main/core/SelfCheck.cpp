@@ -1,6 +1,7 @@
 #include "SelfCheck.h"
 
 #include "Align.h"
+#include "AppSettings.h"
 #include "Circuit.h"
 #include "Clipboard.h"
 #include "Command.h"
@@ -546,6 +547,43 @@ int RunCoreSelfCheck(wxString* report)
 
         // 档位只影响落点，不影响元件自身的引脚间距（连线吸附半径是绝对值）
         r.Check(grid::kStepCount == 3, wxString::Format("档位数量 = %d（5 / 10 / 20）", grid::kStepCount));
+    }
+
+    // ---------------------------------------------------------------- 偏好设置
+    r.Section("偏好设置");
+    {
+        // 默认值必须与既有行为一致（10px、吸附开、网格显示开）
+        const AppSettings defaults;
+        r.Check(defaults.gridStep == grid::kDefaultStep, wxString::Format("默认网格档 = %d", defaults.gridStep));
+        r.Check(defaults.snapEnabled, "默认吸附开启");
+        r.Check(defaults.showGrid, "默认显示网格");
+        r.Check(defaults.autoSaveSeconds > 0,
+                wxString::Format("默认自动保存间隔 = %d 秒", defaults.autoSaveSeconds));
+
+        // 脏值必须被钳住（配置文件可能被手工改过）
+        AppSettings dirty;
+        dirty.gridStep = 37;
+        dirty.autoSaveSeconds = -99;
+        dirty.Sanitize();
+        r.Check(dirty.gridStep == 20, wxString::Format("脏网格档 37 钳到 %d", dirty.gridStep));
+        r.Check(dirty.autoSaveSeconds == AppSettings::kAutoSaveMin,
+                wxString::Format("负间隔钳到 %d", dirty.autoSaveSeconds));
+
+        AppSettings tooBig;
+        tooBig.autoSaveSeconds = 99999;
+        tooBig.Sanitize();
+        r.Check(tooBig.autoSaveSeconds == AppSettings::kAutoSaveMax,
+                wxString::Format("超大间隔钳到 %d", tooBig.autoSaveSeconds));
+
+        // 比较运算（「取消」时用来判断有没有真的改过）
+        AppSettings a, b;
+        r.Check(a == b, "两份默认设置相等");
+        b.gridStep = 20;
+        r.Check(a != b, "改了网格档后两份设置不相等");
+
+        // 摘要文字不能崩、要包含关键数字
+        const wxString desc = a.Describe();
+        r.Check(desc.Contains("10px") && desc.Contains("吸附开"), "摘要包含网格档与吸附状态");
     }
 
     // ---------------------------------------------------------------- 撤销

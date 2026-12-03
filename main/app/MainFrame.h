@@ -10,6 +10,7 @@
 // =============================================================================
 
 #include "AppContext.h"
+#include "core/AppSettings.h"
 
 #include <wx/aui/aui.h>
 #include <wx/frame.h>
@@ -88,13 +89,14 @@ private:
     /// 有未保存改动时询问是否保存。返回 false 表示用户取消了当前操作。
     bool ConfirmDiscardChanges();
 
-    // ---- 编辑偏好（网格档位 / 吸附 / 网格显示）----
-    //  先放在 MainFrame 内存里，T5 的偏好对话框直接读写这三个字段。
-    //  落盘（wxConfig）留到 D4 与自动保存一起做。
-    void ApplyGridPreferences();  ///< 把 m_gridStep / m_snapEnabled 写回所有画布并刷新
+    // ---- 编辑偏好 ----
+    //  唯一数据源是 m_settings（core/AppSettings）。改动后调 ApplyGridPreferences()
+    //  写回所有画布，再 SaveAppSettings() 落盘。
+    void ApplyGridPreferences();  ///< 把网格档位 / 吸附 / 网格显示写回所有画布并刷新
+    void LoadPreferences();       ///< 启动时读盘并应用
+    void StorePreferences();      ///< 落盘（失败只记日志，不打断操作）
 
-    int m_gridStep = grid::kDefaultStep;  ///< 吸附网格档位 5 / 10 / 20
-    bool m_snapEnabled = true;            ///< 吸附总开关
+    AppSettings m_settings;
 
     void RebuildNotebook();
 
@@ -136,6 +138,7 @@ private:
     void OnEditDistribute(wxCommandEvent& event);
     void OnEditRenumberLabels(wxCommandEvent& event);
     void OnEditNotImplemented(wxCommandEvent& event);
+    void OnEditPreferences(wxCommandEvent& event);
     void OnUpdateEdit(wxUpdateUIEvent& event);
 
     // ---- 视图 ----

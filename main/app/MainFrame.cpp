@@ -1,6 +1,8 @@
 #include "MainFrame.h"
 
 #include "MainMenuBar.h"
+#include "Preferences.h"
+#include "PreferencesDialog.h"
 #include "canvas/CanvasEventHandler.h"
 #include "canvas/CanvasNoteBook.h"
 #include "canvas/CanvasPanel.h"
@@ -474,6 +476,9 @@ MainFrame::MainFrame(const wxString& title)
     BindMenuHandlers();
     SetupAuiLayout();
 
+    // 偏好要在画布建好之后应用（ApplyGridPreferences 会写回每一页）
+    LoadPreferences();
+
     // 自动节拍定时器（S1 只有组合逻辑，跑起来主要是把 tick 计数推着走）
     m_simTimer.SetOwner(this);
     Bind(wxEVT_TIMER, &MainFrame::OnSimTimer, this);
@@ -926,7 +931,7 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_MENU, &MainFrame::OnEditAlign, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
     Bind(wxEVT_MENU, &MainFrame::OnEditDistribute, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
     Bind(wxEVT_MENU, &MainFrame::OnEditRenumberLabels, this, ID_RENUMBER_LABELS);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PREFERENCES);
+    Bind(wxEVT_MENU, &MainFrame::OnEditPreferences, this, wxID_PREFERENCES);
 
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_CUT);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_COPY);
@@ -1039,7 +1044,9 @@ void MainFrame::UpdateStatusBar()
         SetStatusText("—", 2);
 
     // 第二栏默认由光标刷新，这里只在没收到光标事件时补一个网格状态
-    SetStatusText(wxString::Format("网格 %dpx  %s", m_gridStep, m_snapEnabled ? "吸附开" : "吸附关"), 1);
+    SetStatusText(wxString::Format("网格 %dpx  %s", m_settings.gridStep,
+                                   m_settings.snapEnabled ? "吸附开" : "吸附关"),
+                  1);
 }
 
 void MainFrame::UpdateUndoMenuState()
@@ -1068,19 +1075,39 @@ void MainFrame::RefreshAllPanels()
 
 void MainFrame::ApplyGridPreferences()
 {
-    if (m_notebook == nullptr) return;
+    m_settings.Sanitize();
 
-    const int step = grid::ClampGridStep(m_gridStep);
-    m_gridStep = step;
-
-    for (CanvasPanel* canvas : m_notebook->AllCanvases())
+    if (m_notebook != nullptr)
     {
-        canvas->SetGridStep(step);
-        canvas->SetSnapEnabled(m_snapEnabled);
-        canvas->Refresh(false);
+        for (CanvasPanel* canvas : m_notebook->AllCanvases())
+        {
+            canvas->SetGridStep(m_settings.gridStep);
+            canvas->SetSnapEnabled(m_settings.snapEnabled);
+            canvas->Options().showGrid = m_settings.showGrid;
+            canvas->Refresh(false);
+        }
     }
 
-    m_ctx.NotifyStatus(wxString::Format("网格 %dpx  │  %s", step, m_snapEnabled ? "吸附开" : "吸附关"));
+    m_ctx.NotifyStatus(wxString::Format("网格 %dpx  │  %s", m_settings.gridStep,
+                                        m_settings.snapEnabled ? "吸附开" : "吸附关"));
+}
+
+void MainFrame::LoadPreferences()
+{
+    m_settings = LoadAppSettings();
+    ApplyGridPreferences();
+
+    // 首次运行（注册表里什么都没有）时把默认值写一份，
+    // 这样「改过偏好 → 重启」的路径至少有一个已知的起点可对比。
+    StorePreferences();
+}
+
+void MainFrame::StorePreferences()
+{
+    if (SaveAppSettings(m_settings))
+        m_ctx.Log("偏好已保存：" + m_settings.Describe());
+    else
+        m_ctx.Log("偏好设置保存失败（可能没有写权限），本次运行内仍然生效。");
 }
 
 void MainFrame::RebuildNotebook()
@@ -1557,6 +1584,21 @@ void MainFrame::OnEditNotImplemented(wxCommandEvent& event)
     m_ctx.Log("该功能尚未实现。");
 }
 
+void MainFrame::OnEditPreferences(wxCommandEvent& WXUNUSED(event))
+{
+    PreferencesDialog dlg(this, m_settings);
+    if (dlg.ShowModal() != wxID_OK) return;  // 取消：什么都不写
+
+    const AppSettings before = m_settings;
+    m_settings = dlg.Result();
+    if (m_settings == before) return;  // 没改动就不落盘
+
+    ApplyGridPreferences();
+    StorePreferences();
+    UpdateStatusBar();
+    m_ctx.Log("偏好已更新：" + m_settings.Describe());
+}
+
 // =============================================================================
 //  视图
 // =============================================================================
@@ -1590,11 +1632,10 @@ void MainFrame::OnViewZoomReset(wxCommandEvent& WXUNUSED(event))
 
 void MainFrame::OnViewToggleGrid(wxCommandEvent& event)
 {
-    if (CanvasPanel* c = ActiveCanvas())
-    {
-        c->Options().showGrid = event.IsChecked();
-        c->Refresh(false);
-    }
+    // 网格显示是全局偏好，不是单页属性：切换后所有画布一起变，并落盘
+    m_settings.showGrid = event.IsChecked();
+    ApplyGridPreferences();
+    StorePreferences();
 }
 
 void MainFrame::OnViewTogglePinNames(wxCommandEvent& event)
@@ -1663,13 +1704,13 @@ void MainFrame::OnUpdateView(wxUpdateUIEvent& event)
 
     switch (event.GetId())
     {
-    case ID_VIEW_SHOW_GRID:     event.Check(c->Options().showGrid); break;
+    case ID_VIEW_SHOW_GRID:     event.Check(m_settings.showGrid); break;
     case ID_VIEW_SHOW_PIN_NAMES: event.Check(c->Options().showPinNames); break;
     case ID_VIEW_SHOW_LABELS:   event.Check(c->Options().showLabels); break;
-    case ID_GRID_STEP_5:        event.Check(m_gridStep == 5); break;
-    case ID_GRID_STEP_10:       event.Check(m_gridStep == 10); break;
-    case ID_GRID_STEP_20:       event.Check(m_gridStep == 20); break;
-    case ID_SNAP_TOGGLE:        event.Check(m_snapEnabled); break;
+    case ID_GRID_STEP_5:        event.Check(m_settings.gridStep == 5); break;
+    case ID_GRID_STEP_10:       event.Check(m_settings.gridStep == 10); break;
+    case ID_GRID_STEP_20:       event.Check(m_settings.gridStep == 20); break;
+    case ID_SNAP_TOGGLE:        event.Check(m_settings.snapEnabled); break;
     default: break;
     }
 }
@@ -1678,19 +1719,21 @@ void MainFrame::OnViewGridStep(wxCommandEvent& event)
 {
     switch (event.GetId())
     {
-    case ID_GRID_STEP_5:  m_gridStep = 5; break;
-    case ID_GRID_STEP_10: m_gridStep = 10; break;
-    case ID_GRID_STEP_20: m_gridStep = 20; break;
+    case ID_GRID_STEP_5:  m_settings.gridStep = 5; break;
+    case ID_GRID_STEP_10: m_settings.gridStep = 10; break;
+    case ID_GRID_STEP_20: m_settings.gridStep = 20; break;
     default: return;
     }
     ApplyGridPreferences();
+    StorePreferences();
     UpdateStatusBar();
 }
 
 void MainFrame::OnViewSnapToggle(wxCommandEvent& event)
 {
-    m_snapEnabled = event.IsChecked();
+    m_settings.snapEnabled = event.IsChecked();
     ApplyGridPreferences();
+    StorePreferences();
     UpdateStatusBar();
 }
 

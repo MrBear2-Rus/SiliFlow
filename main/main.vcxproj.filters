@@ -52,6 +52,9 @@
     <ClCompile Include="core\Align.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="core\AppSettings.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="core\Clipboard.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -109,6 +112,12 @@
     <ClCompile Include="app\MainFrame.cpp">
       <Filter>app</Filter>
     </ClCompile>
+    <ClCompile Include="app\Preferences.cpp">
+      <Filter>app</Filter>
+    </ClCompile>
+    <ClCompile Include="app\PreferencesDialog.cpp">
+      <Filter>app</Filter>
+    </ClCompile>
     <ClCompile Include="..\3rd\vcd\vcd.cpp">
       <Filter>3rd</Filter>
     </ClCompile>
@@ -148,6 +157,9 @@
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Align.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\AppSettings.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Clipboard.h">
@@ -208,6 +220,12 @@
       <Filter>app</Filter>
     </ClInclude>
     <ClInclude Include="app\MainFrame.h">
+      <Filter>app</Filter>
+    </ClInclude>
+    <ClInclude Include="app\Preferences.h">
+      <Filter>app</Filter>
+    </ClInclude>
+    <ClInclude Include="app\PreferencesDialog.h">
       <Filter>app</Filter>
     </ClInclude>
     <ClInclude Include="..\3rd\vcd\vcd.h">
