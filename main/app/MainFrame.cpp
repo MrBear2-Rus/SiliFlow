@@ -30,6 +30,7 @@
 #include <wx/statline.h>
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
+#include <wx/stdpaths.h>
 #include <wx/toplevel.h>
 #include <wx/utils.h>
 
@@ -44,6 +45,11 @@ namespace sf
 
 namespace
 {
+
+wxString RecoveryDirectory()
+{
+    return wxFileName(wxStandardPaths::Get().GetUserLocalDataDir(), "recovery").GetFullPath();
+}
 
 CanvasEventHandler* HandlerOf(CanvasPanel* canvas)
 {
@@ -454,7 +460,7 @@ private:
 // =============================================================================
 //  构造 / 析构
 // =============================================================================
-MainFrame::MainFrame(const wxString& title)
+MainFrame::MainFrame(const wxString& title, bool startupSmoke)
     : wxFrame(nullptr, wxID_ANY, title, wxDefaultPosition, wxSize(1440, 900),
 #if SF_CUSTOM_CHROME
               wxDEFAULT_FRAME_STYLE & ~wxCAPTION  // 去掉原生标题栏，改用自绘标题栏
@@ -478,11 +484,19 @@ MainFrame::MainFrame(const wxString& title)
     SetupAuiLayout();
 
     // 偏好要在画布建好之后应用（ApplyGridPreferences 会写回每一页）
-    LoadPreferences();
+    if (startupSmoke) ApplyGridPreferences();
+    else LoadPreferences();
 
     // 自动节拍定时器（S1 只有组合逻辑，跑起来主要是把 tick 计数推着走）
     m_simTimer.SetOwner(this);
-    Bind(wxEVT_TIMER, &MainFrame::OnSimTimer, this);
+    Bind(wxEVT_TIMER, &MainFrame::OnSimTimer, this, m_simTimer.GetId());
+    m_autoSaveTimer.SetOwner(this);
+    Bind(wxEVT_TIMER, &MainFrame::OnAutoSaveTimer, this, m_autoSaveTimer.GetId());
+    if (!startupSmoke)
+    {
+        ConfigureAutoSave();
+        CallAfter(&MainFrame::OfferRecovery);
+    }
 
     RebindSim();
     UpdateTitle();
@@ -499,6 +513,7 @@ MainFrame::MainFrame(const wxString& title)
 
 MainFrame::~MainFrame()
 {
+    m_autoSaveTimer.Stop();
     // 先让 wxAUI 收尾，再显式销毁子窗口：
     // 这样面板会在 AppContext 之前析构，避免 Services 里的指针被短暂悬空。
     m_aui.UnInit();
@@ -1163,9 +1178,53 @@ bool MainFrame::ConfirmDiscardChanges()
     if (answer == wxCANCEL) return false;
     if (answer == wxNO) return true;
 
-    wxCommandEvent dummy;
-    OnFileSave(dummy);
-    return true;
+    return SaveCurrentProject(false);
+}
+
+void MainFrame::ConfigureAutoSave()
+{
+    m_autoSaveTimer.Stop();
+    if (m_settings.autoSaveSeconds > 0)
+        m_autoSaveTimer.Start(m_settings.autoSaveSeconds * 1000);
+}
+
+void MainFrame::OnAutoSaveTimer(wxTimerEvent& WXUNUSED(event))
+{
+    const Project* project = m_ctx.Proj();
+    if (project == nullptr) return;
+    wxString error;
+    if (!m_ctx.RecoveryFiles().Write(*project, m_settings.autoSaveSeconds, RecoveryDirectory(), &error))
+        m_ctx.Log("自动保存失败：" + error);
+}
+
+void MainFrame::OfferRecovery()
+{
+    for (const auto& path : Recovery::Pending(RecoveryDirectory()))
+    {
+        wxMessageDialog dialog(this, "发现上次保留的工程恢复文件：\n" + Recovery::Label(path),
+                               "恢复工程", wxYES_NO | wxCANCEL | wxICON_QUESTION);
+        dialog.SetYesNoCancelLabels("恢复", "放弃恢复", "稍后处理");
+        const int answer = dialog.ShowModal();
+        if (answer == wxID_CANCEL) return;
+        if (answer == wxID_NO)
+        {
+            if (!Recovery::Discard(path))
+                wxMessageBox("无法删除恢复文件。", "恢复工程", wxOK | wxICON_ERROR, this);
+            continue;
+        }
+        if (answer != wxID_YES) return;
+
+        wxString error;
+        if (!m_ctx.RestoreProject(path, &error))
+        {
+            wxMessageBox("恢复失败：" + error, "恢复工程", wxOK | wxICON_ERROR, this);
+            continue;
+        }
+        RebuildNotebook();
+        ConfigureAutoSave();
+        RefreshAllPanels();
+        return;
+    }
 }
 
 // =============================================================================
@@ -1318,6 +1377,7 @@ void MainFrame::OnFileNew(wxCommandEvent& WXUNUSED(event))
     if (!ConfirmDiscardChanges()) return;
 
     m_ctx.NewProject();
+    ConfigureAutoSave();
     RebuildNotebook();
     RefreshAllPanels();
     m_ctx.Log("新工程已就绪。");
@@ -1325,12 +1385,10 @@ void MainFrame::OnFileNew(wxCommandEvent& WXUNUSED(event))
 
 void MainFrame::OnFileOpen(wxCommandEvent& WXUNUSED(event))
 {
-    if (!ConfirmDiscardChanges()) return;
-
     wxFileDialog dlg(this, "打开工程", wxEmptyString, wxEmptyString,
                      "SiliFlow 工程 (*.sfproj)|*.sfproj|所有文件 (*.*)|*.*",
                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-    if (dlg.ShowModal() != wxID_OK) return;
+    if (dlg.ShowModal() != wxID_OK || !ConfirmDiscardChanges()) return;
 
     wxString err;
     if (!m_ctx.OpenProject(dlg.GetPath(), &err))
@@ -1339,42 +1397,50 @@ void MainFrame::OnFileOpen(wxCommandEvent& WXUNUSED(event))
         return;
     }
 
+    ConfigureAutoSave();
     RebuildNotebook();
     RefreshAllPanels();
 }
 
 void MainFrame::OnFileSave(wxCommandEvent& WXUNUSED(event))
 {
-    if (m_ctx.Proj() == nullptr) return;
-
-    if (!m_ctx.HasProjectPath())
-    {
-        wxCommandEvent dummy;
-        OnFileSaveAs(dummy);
-        return;
-    }
-
-    wxString err;
-    if (!m_ctx.SaveProject(&err)) wxMessageBox("保存失败：" + err, "SiliFlow", wxOK | wxICON_ERROR);
-
-    UpdateTitle();
+    SaveCurrentProject(false);
 }
 
 void MainFrame::OnFileSaveAs(wxCommandEvent& WXUNUSED(event))
 {
-    if (m_ctx.Proj() == nullptr) return;
+    SaveCurrentProject(true);
+}
 
-    wxFileDialog dlg(this, "另存为", wxEmptyString,
-                     m_ctx.Proj()->name.IsEmpty() ? wxString("untitled.sfproj")
-                                                  : m_ctx.Proj()->name + ".sfproj",
-                     "SiliFlow 工程 (*.sfproj)|*.sfproj", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-    if (dlg.ShowModal() != wxID_OK) return;
+bool MainFrame::SaveCurrentProject(bool choosePath)
+{
+    const Project* project = m_ctx.Proj();
+    if (project == nullptr) return false;
+    m_autoSaveTimer.Stop();
+    wxString path = project->path;
+    if (choosePath || path.IsEmpty())
+    {
+        wxFileDialog dlg(this, "另存为", wxEmptyString,
+                         project->name.IsEmpty() ? wxString("untitled.sfproj")
+                                                 : project->name + ".sfproj",
+                         "SiliFlow 工程 (*.sfproj)|*.sfproj", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+        if (dlg.ShowModal() != wxID_OK)
+        {
+            ConfigureAutoSave();
+            return false;
+        }
+        path = dlg.GetPath();
+    }
 
-    wxString err;
-    if (!m_ctx.SaveProjectTo(dlg.GetPath(), &err))
-        wxMessageBox("保存失败：" + err, "SiliFlow", wxOK | wxICON_ERROR);
-
-    UpdateTitle();
+    wxString error;
+    const bool saved = m_ctx.SaveProjectTo(path, &error);
+    ConfigureAutoSave();
+    if (!saved)
+    {
+        wxMessageBox("保存失败：" + error, "SiliFlow", wxOK | wxICON_ERROR, this);
+        return false;
+    }
+    return true;
 }
 
 void MainFrame::OnFileOpenVcd(wxCommandEvent& WXUNUSED(event))
@@ -1628,6 +1694,7 @@ void MainFrame::OnEditPreferences(wxCommandEvent& WXUNUSED(event))
     const AppSettings before = m_settings;
     m_settings = dlg.Result();
     if (m_settings == before) return;  // 没改动就不落盘
+    if (m_settings.autoSaveSeconds != before.autoSaveSeconds) ConfigureAutoSave();
 
     ApplyGridPreferences();
     StorePreferences();
@@ -1997,6 +2064,9 @@ void MainFrame::OnClose(wxCloseEvent& event)
         return;
     }
 
+    m_autoSaveTimer.Stop();
+    if (event.CanVeto() && !m_ctx.RecoveryFiles().Clear())
+        m_ctx.Log("无法清除恢复文件。");
     event.Skip();
 }
 

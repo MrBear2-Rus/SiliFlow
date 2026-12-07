@@ -5,17 +5,17 @@
 #include <wx/file.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
 #include <algorithm>
 
 namespace sf
 {
 
-namespace
-{
-
 /// 读取整个文件为字符串。失败返回 false。
-bool ReadWholeFile(const wxString& path, std::string& out, wxString* err)
+bool ReadProjectFile(const wxString& path, std::string& out, wxString* err)
 {
     if (!wxFileExists(path))
     {
@@ -31,30 +31,51 @@ bool ReadWholeFile(const wxString& path, std::string& out, wxString* err)
     }
 
     const wxFileOffset len = file.Length();
-    out.clear();
-    out.resize(static_cast<size_t>(std::max<wxFileOffset>(0, len)));
-    if (len > 0) file.Read(&out[0], static_cast<size_t>(len));
-    file.Close();
+    if (len < 0 || static_cast<unsigned long long>(len) > out.max_size())
+    {
+        if (err != nullptr) *err = "无法读取文件长度：" + path;
+        return false;
+    }
+    out.resize(static_cast<size_t>(len));
+    if (len > 0 && file.Read(out.data(), out.size()) != len)
+    {
+        if (err != nullptr) *err = "读取不完整：" + path;
+        return false;
+    }
     return true;
 }
 
-bool WriteWholeFile(const wxString& path, const std::string& text, wxString* err)
+bool WriteProjectFileAtomically(const wxString& path, const std::string& text, wxString* err)
 {
+    // A sibling temporary file keeps the final rename on the same volume.
     wxFile file;
-    if (!file.Create(path, true) || !file.Open(path, wxFile::write))
+    const wxString temp = wxFileName::CreateTempFileName(path + ".pending-", &file);
+    if (temp.IsEmpty())
     {
-        if (err != nullptr) *err = "无法写入文件：" + path;
+        if (err != nullptr) *err = "无法创建临时文件：" + path;
         return false;
     }
 
-    const bool ok = file.Write(text.c_str(), text.size()) == text.size();
-    file.Close();
-
-    if (!ok && err != nullptr) *err = "写入不完整：" + path;
-    return ok;
+    const bool written = file.Write(text.data(), text.size()) == text.size() && file.Flush();
+    const bool closed = file.Close();
+    std::string check;
+    bool replaced = false;
+    if (written && closed && ReadProjectFile(temp, check, nullptr) && check == text)
+    {
+#ifdef __WXMSW__
+        replaced = ::MoveFileExW(temp.wc_str(), path.wc_str(),
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+        replaced = wxRenameFile(temp, path, true);
+#endif
+    }
+    if (!replaced)
+    {
+        wxRemoveFile(temp);
+        if (err != nullptr) *err = "未能完整写入或替换文件：" + path;
+    }
+    return replaced;
 }
-
-}  // namespace
 
 // -----------------------------------------------------------------------------
 //  图纸管理
@@ -147,7 +168,6 @@ std::unique_ptr<Project> Project::CreateNew(Library* library)
 
     CircuitSheet* sheet = p->AddSheet("main");
     p->activeSheetName = sheet->name;
-    p->MarkClean();
     return p;
 }
 
@@ -221,11 +241,13 @@ bool Project::FromJson(const Json& j, Library* lib, wxString* err)
 
 bool Project::Save(const wxString& savePath, wxString* err)
 {
-    const std::string text = ToJson().dump(2);
-    if (!WriteWholeFile(savePath, text, err)) return false;
+    const wxString savedName = name.IsEmpty() || name == "未命名" ? wxFileName(savePath).GetName() : name;
+    Json saved = ToJson();
+    saved["name"] = ToUtf8(savedName);
+    if (!WriteProjectFileAtomically(savePath, saved.dump(2), err)) return false;
 
     path = savePath;
-    if (name.IsEmpty() || name == "未命名") name = wxFileName(savePath).GetName();
+    name = savedName;
     MarkClean();
     return true;
 }
@@ -233,24 +255,22 @@ bool Project::Save(const wxString& savePath, wxString* err)
 bool Project::Load(const wxString& loadPath, Library* lib, wxString* err)
 {
     std::string text;
-    if (!ReadWholeFile(loadPath, text, err)) return false;
+    if (!ReadProjectFile(loadPath, text, err)) return false;
 
-    Json j;
+    Project loaded;
     try
     {
-        j = Json::parse(text);
+        if (!loaded.FromJson(Json::parse(text), lib, err)) return false;
     }
     catch (const std::exception& e)
     {
-        if (err != nullptr) *err = wxString("JSON 解析失败：") + e.what();
+        if (err != nullptr) *err = wxString("工程解析失败：") + e.what();
         return false;
     }
 
-    if (!FromJson(j, lib, err)) return false;
-
-    path = loadPath;
-    if (name.IsEmpty() || name == "未命名") name = wxFileName(loadPath).GetName();
-    MarkClean();
+    loaded.path = loadPath;
+    if (loaded.name.IsEmpty() || loaded.name == "未命名") loaded.name = wxFileName(loadPath).GetName();
+    *this = std::move(loaded);
     return true;
 }
 

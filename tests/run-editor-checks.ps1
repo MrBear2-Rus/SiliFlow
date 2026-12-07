@@ -25,10 +25,12 @@ try {
     $checksArgs = $null
     $build = $null
     $self = $null
+    $startup = $null
     $checksBuild = $null
     $checks = $null
     $roundtrip = "$out\figures-roundtrip.sfproj"
     $sample = Join-Path $PSScriptRoot 'fixtures\half-adder.sfproj'
+    $testArgs = @($roundtrip, $sample, (Join-Path $root 'examples'))
     try {
         & $msbuild @appArgs *> "$out\app-build.log"
         $build = $LASTEXITCODE
@@ -36,6 +38,13 @@ try {
 
         $p = Start-Process "$out\app\main.exe" --selfcheck -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$out\selfcheck.stdout.log" -RedirectStandardError "$out\selfcheck.stderr.log"
         $self = $p.ExitCode
+
+        $smoke = Start-Process "$out\app\main.exe" --startup-smoke -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out\startup.stdout.log" -RedirectStandardError "$out\startup.stderr.log"
+        if (!$smoke.WaitForExit(15000)) {
+            Stop-Process -Id $smoke.Id
+            throw 'Window startup smoke check timed out.'
+        }
+        $startup = $smoke.ExitCode
 
         # Derive compiler flags and wxWidgets links from the app project. Reuse the
         # exact application objects from this build except its GUI entry point.
@@ -61,14 +70,14 @@ try {
         $checksBuild = $LASTEXITCODE
         if ($checksBuild -ne 0) { throw "Regression build failed. See $out\checks-build.log." }
 
-        & "$out\checks\editor-checks.exe" $roundtrip $sample 2> "$out\checks.stderr.log" | Set-Content "$out\results.csv" -Encoding utf8
+        & "$out\checks\editor-checks.exe" @testArgs 2> "$out\checks.stderr.log" | Set-Content "$out\results.csv" -Encoding utf8
         $checks = $LASTEXITCODE
-        if ($self -ne 0 -or $checks -ne 0) { throw "A test failed. See $out." }
+        if ($self -ne 0 -or $checks -ne 0 -or $startup -ne 0) { throw "A test failed. See $out." }
     } finally {
         [ordered]@{head=(git -C $root rev-parse HEAD); worktree=@(git -C $root status --short);
             time=(Get-Date -Format o); os=[Environment]::OSVersion.VersionString; msvc=$tool.Name; msbuild=$msbuild;
-            appArgs=$appArgs; checksArgs=$checksArgs; testArgs=@($roundtrip,$sample);
-            buildExit=$build; selfcheckExit=$self; regressionBuildExit=$checksBuild; regressionExit=$checks} |
+            appArgs=$appArgs; checksArgs=$checksArgs; testArgs=$testArgs;
+            buildExit=$build; selfcheckExit=$self; startupExit=$startup; regressionBuildExit=$checksBuild; regressionExit=$checks} |
             ConvertTo-Json | Set-Content "$out\run.json" -Encoding utf8
     }
 } finally {

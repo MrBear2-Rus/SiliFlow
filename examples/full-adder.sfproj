@@ -1,0 +1,321 @@
+{
+  "lastVerilogSync": 0,
+  "sheets": [
+    {
+      "nextCompId": 7,
+      "annotations": [],
+      "wires": [
+        {
+          "left": {
+            "pos": {
+              "x": 95,
+              "y": 115
+            },
+            "comp": 1,
+            "pin": 0
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 95,
+                "y": 115
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 115
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 160
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 235,
+                "y": 160
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 235,
+              "y": 160
+            },
+            "comp": 4,
+            "pin": 0
+          },
+          "id": 1
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 95,
+              "y": 185
+            },
+            "comp": 2,
+            "pin": 0
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 95,
+                "y": 185
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 235,
+                "y": 185
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 235,
+              "y": 185
+            },
+            "comp": 4,
+            "pin": 1
+          },
+          "id": 2
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 95,
+              "y": 255
+            },
+            "comp": 3,
+            "pin": 0
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 95,
+                "y": 255
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 255
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 210
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 235,
+                "y": 210
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 235,
+              "y": 210
+            },
+            "comp": 4,
+            "pin": 2
+          },
+          "id": 3
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 305,
+              "y": 170
+            },
+            "comp": 4,
+            "pin": 3
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 305,
+                "y": 170
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 360,
+                "y": 170
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 360,
+                "y": 158
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 415,
+                "y": 158
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 415,
+              "y": 158
+            },
+            "comp": 5,
+            "pin": 0
+          },
+          "id": 4
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 305,
+              "y": 200
+            },
+            "comp": 4,
+            "pin": 4
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 305,
+                "y": 200
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 360,
+                "y": 200
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 360,
+                "y": 230
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 415,
+                "y": 230
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 415,
+              "y": 230
+            },
+            "comp": 6,
+            "pin": 0
+          },
+          "id": 5
+        }
+      ],
+      "name": "main",
+      "nextWireId": 6,
+      "components": [
+        {
+          "id": 1,
+          "type": "input",
+          "value": "",
+          "y": 100,
+          "mirrored": false,
+          "width": 1,
+          "x": 55,
+          "label": "A",
+          "rotation": 0
+        },
+        {
+          "id": 2,
+          "type": "input",
+          "value": "",
+          "y": 170,
+          "mirrored": false,
+          "width": 1,
+          "x": 55,
+          "label": "B",
+          "rotation": 0
+        },
+        {
+          "id": 3,
+          "type": "input",
+          "value": "",
+          "y": 240,
+          "mirrored": false,
+          "width": 1,
+          "x": 55,
+          "label": "CIN",
+          "rotation": 0
+        },
+        {
+          "id": 4,
+          "type": "addr_full",
+          "value": "",
+          "y": 145,
+          "mirrored": false,
+          "width": 1,
+          "x": 235,
+          "label": "FA",
+          "rotation": 0
+        },
+        {
+          "id": 5,
+          "type": "output",
+          "value": "",
+          "y": 143,
+          "mirrored": false,
+          "width": 1,
+          "x": 415,
+          "label": "SUM",
+          "rotation": 0
+        },
+        {
+          "id": 6,
+          "type": "output",
+          "value": "",
+          "y": 215,
+          "mirrored": false,
+          "width": 1,
+          "x": 415,
+          "label": "COUT",
+          "rotation": 0
+        }
+      ]
+    }
+  ],
+  "version": 2,
+  "top": "main",
+  "name": "Full Adder",
+  "format": "siliFlow-project"
+}

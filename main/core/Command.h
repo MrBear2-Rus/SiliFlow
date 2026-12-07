@@ -13,6 +13,7 @@
 #include "Json.h"
 
 #include <deque>
+#include <functional>
 #include <memory>
 
 namespace sf
@@ -69,6 +70,7 @@ class UndoStack
 public:
     static constexpr size_t kDefaultLimit = 100;
 
+    void SetChangeCallback(std::function<void()> callback) { m_onChanged = std::move(callback); }
     void Push(std::unique_ptr<Command> cmd);
     bool CanUndo(const CircuitSheet& sheet) const { return !m_undo.empty() && m_undo.back()->AppliesTo(sheet); }
     bool CanRedo(const CircuitSheet& sheet) const { return !m_redo.empty() && m_redo.back()->AppliesTo(sheet); }
@@ -90,6 +92,7 @@ private:
     std::deque<std::unique_ptr<Command>> m_undo;
     std::deque<std::unique_ptr<Command>> m_redo;
     size_t m_limit = kDefaultLimit;
+    std::function<void()> m_onChanged;
 };
 
 // -----------------------------------------------------------------------------

@@ -53,6 +53,7 @@ public:
     {
         wxApp::OnInitCmdLine(parser);  // 保留 wx 内建的 -h / --help
         parser.AddSwitch("s", "selfcheck", "只跑 core 数据层自检，打印结果后退出");
+        parser.AddSwitch(wxEmptyString, "startup-smoke", "构造主窗口并退出，不打开工程或恢复文件");
     }
 
     bool OnCmdLineParsed(wxCmdLineParser& parser) override
@@ -61,6 +62,7 @@ public:
             return false;
 
         m_selfCheck = parser.Found("selfcheck");
+        m_startupSmoke = parser.Found("startup-smoke");
         return true;
     }
 
@@ -81,7 +83,17 @@ public:
         if (m_selfCheck)
             return true;
 
-        sf::MainFrame* frame = new sf::MainFrame("SiliFlow");
+        sf::MainFrame* frame = new sf::MainFrame("SiliFlow", m_startupSmoke);
+        if (m_startupSmoke)
+        {
+            SetTopWindow(frame);
+            CallAfter([this, frame]
+            {
+                frame->Destroy();
+                ExitMainLoop();
+            });
+            return true;
+        }
         frame->Centre(wxBOTH);
         frame->Show(true);
         SetTopWindow(frame);
@@ -108,6 +120,7 @@ public:
 
 private:
     bool m_selfCheck = false;
+    bool m_startupSmoke = false;
 };
 
 wxIMPLEMENT_APP(SiliFlowApp);

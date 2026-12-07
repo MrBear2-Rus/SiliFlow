@@ -1,3 +1,4 @@
+#include "app/AppContext.h"
 #include "canvas/CanvasRenderer.h"
 #include "core/Command.h"
 #include "core/Library.h"
@@ -6,7 +7,12 @@
 #include "core/sim/SimEngine.h"
 
 #include <wx/init.h>
+#include <wx/filename.h>
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -227,12 +233,157 @@ void CheckHalfAdder(Library& lib, const wxString& path)
               "Half-adder fixture preserves SUM and CARRY for the selected input pair");
     }
 }
+void CheckRecovery(const wxString& root, const wxString& fixture)
+{
+    AppContext context;
+    if (!context.Initialize()) { Check("AS00", false, "Initialize application context"); return; }
+    const wxString dir = wxFileName(root, "recovery").GetFullPath();
+    const wxString formal = wxFileName(root, "formal.sfproj").GetFullPath();
+    wxString error;
+
+    Check("AS01", context.RecoveryFiles().Write(*context.Proj(), 60, dir, &error) &&
+          context.RecoveryFiles().Snapshot().empty(), "Clean project produces no snapshot");
+    context.NewProject();
+    Check("AS03", context.Proj()->dirty && context.Proj()->path.empty() &&
+          context.RecoveryFiles().Write(*context.Proj(), 60, dir, &error) &&
+          wxFileExists(context.RecoveryFiles().Snapshot()), "Explicit new unsaved project has a recovery file");
+
+    if (!context.OpenProject(fixture, &error) || !context.SaveProjectTo(formal, &error))
+    {
+        Check("AS02", false, "Prepare saved half-adder");
+        return;
+    }
+    auto& project = *context.Proj();
+    auto& sheet = *project.Top();
+    const size_t historyStart = context.Undo().UndoCount();
+    ScopeTransaction edit(sheet, &context.Undo(), context.Lib(), "change label");
+    sheet.FindComponent(1)->label = "first";
+    edit.Commit();
+    auto& recovery = context.RecoveryFiles();
+    std::string formalBefore, formalAfter;
+    const bool readFormal = ReadProjectFile(formal, formalBefore, &error);
+    const bool written = recovery.Write(project, 60, dir, &error);
+    const wxString snapshot = recovery.Snapshot();
+    const wxString entry = recovery.Entry();
+    Check("AS02", readFormal && written && wxFileExists(snapshot) && wxFileExists(entry) &&
+          wxFileName(snapshot).GetPath() == wxFileName(formal).GetPath(),
+          "Edited saved project has a sibling recovery file and a local catalog entry");
+    Check("AS04", project.dirty && project.path == formal, "Autosave preserves dirty and formal path");
+    Check("AS05", context.Undo().UndoCount() == historyStart + 1, "Autosave leaves undo history unchanged");
+
+    sheet.FindComponent(1)->label = "latest";
+    std::string updated, afterFailure;
+    Check("AS06", recovery.Write(project, 60, dir, &error) &&
+          ReadProjectFile(snapshot, updated, &error) && Json::parse(updated)["project"] == project.ToJson(),
+          "Second autosave contains the latest project data");
+#ifdef __WXMSW__
+    const HANDLE held = ::CreateFileW(snapshot.wc_str(), GENERIC_READ, FILE_SHARE_READ,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    Check("AS15", held != INVALID_HANDLE_VALUE && recovery.Write(project, 60, dir, &error),
+          "Unchanged project does not attempt to replace a locked snapshot");
+    sheet.FindComponent(1)->label = "blocked";
+    const bool refused = !recovery.Write(project, 60, dir, &error);
+    if (held != INVALID_HANDLE_VALUE) ::CloseHandle(held);
+    Check("AS07", held != INVALID_HANDLE_VALUE && refused &&
+          ReadProjectFile(snapshot, afterFailure, &error) && afterFailure == updated &&
+          ReadProjectFile(formal, formalAfter, &error) && formalBefore == formalAfter,
+          "Windows lock prevents replacement and preserves both previous files");
+#endif
+    const wxString invalidPath = wxFileName(wxFileName(root, "missing-parent").GetFullPath(), "bad.sfproj").GetFullPath();
+    const Json beforeFailedSave = project.ToJson();
+    Check("AS09", !context.SaveProjectTo(invalidPath, &error) && project.dirty && project.path == formal &&
+          project.ToJson() == beforeFailedSave && wxFileExists(snapshot),
+          "Failed formal save preserves project and recovery file");
+    Check("AS09A", !context.OpenProject(invalidPath, &error) && context.Proj() == &project &&
+          project.ToJson() == beforeFailedSave && wxFileExists(snapshot),
+          "Failed open keeps current project and recovery file");
+
+    const auto pendingWhileOwned = Recovery::Pending(dir);
+    Check("AS14", std::find(pendingWhileOwned.begin(), pendingWhileOwned.end(), entry) == pendingWhileOwned.end(),
+          "A live instance owns its snapshot");
+
+    const wxString corrupt = wxFileName(dir, "snapshot-corrupt.sfproj.autosave").GetFullPath();
+    const wxString badProject = wxFileName(root, "empty-sheets.sfproj").GetFullPath();
+    Check("AS16", WriteProjectFileAtomically(badProject, R"({"sheets":[]})", &error) &&
+          !project.Load(badProject, context.Lib(), &error) && project.ToJson() == beforeFailedSave &&
+          project.path == formal && project.dirty, "Failed direct load preserves the existing Project object");
+    Check("AS11", WriteProjectFileAtomically(corrupt, "{partial", &error) &&
+          !context.RestoreProject(corrupt, &error) && context.Proj() == &project &&
+          project.ToJson() == beforeFailedSave && Recovery::Discard(corrupt),
+          "Corrupt recovery is rejected without replacing current project");
+
+    wxString crashedSnapshot, crashedEntry;
+    {
+        Recovery simulatedCrash;
+        Check("AS10A", simulatedCrash.Write(project, 60, dir, &error) &&
+              (crashedSnapshot = simulatedCrash.Snapshot()) != snapshot &&
+              !(crashedEntry = simulatedCrash.Entry()).empty(),
+              "Two live sessions allocate distinct recovery files");
+    }
+    const auto pending = Recovery::Pending(dir);
+    Check("AS10", std::find(pending.begin(), pending.end(), crashedEntry) != pending.end() &&
+          context.RestoreProject(crashedEntry, &error) && context.Proj()->dirty &&
+          context.Proj()->path == formal && context.Proj()->ToJson() == beforeFailedSave,
+          "Recover valid project and connections while preserving original path and dirty state");
+
+    Check("AS08", context.SaveProject(&error) && !context.Proj()->dirty && !wxFileExists(crashedSnapshot) && !wxFileExists(crashedEntry),
+          "Successful formal save cleans its recovery file");
+    context.NewProject();
+    Check("AS13", recovery.Write(*context.Proj(), 0, dir, &error) && recovery.Snapshot().empty(),
+          "Disabled autosave leaves no snapshot for a dirty project");
+    Check("AS12", recovery.Write(*context.Proj(), 60, dir, &error) && !recovery.Snapshot().empty() &&
+          recovery.Snapshot() != crashedSnapshot && !wxFileExists(snapshot),
+          "Project switch keeps previous paths and recovery data isolated");
+    recovery.Clear();
 }
 
+void CheckExamples(Library& library, const wxString& directory)
+{
+    const auto level = [](int bit) { return bit ? LogicSignal::One : LogicSignal::Zero; };
+    const auto check = [&](const char* id, const wxString& name, int inputs, int output, bool adder)
+    {
+        Project project;
+        bool valid = project.Load(wxFileName(directory, name).GetFullPath(), &library);
+        if (valid)
+        {
+            for (const auto& wire : project.Top()->wires)
+                for (const auto& end : {wire->left, wire->right})
+                {
+                    const auto* part = project.Top()->FindComponent(end.compId);
+                    valid = valid && part && end.pinIndex >= 0 &&
+                            end.pinIndex < static_cast<int>(part->pins.size()) &&
+                            part->PinPos(end.pinIndex) == end.pos;
+                }
+        }
+        Check(id, valid, "Example loads and endpoints match actual pin coordinates");
+        if (!valid) return;
+        sim::SimEngine engine;
+        engine.Attach(project.Top());
+        engine.Evaluate();
+        for (int row = 0; row < (1 << inputs); ++row)
+        {
+            int ones = 0;
+            for (int i = 0; i < inputs; ++i)
+            {
+                const int bit = (row >> (inputs - i - 1)) & 1;
+                ones += bit;
+                engine.SetForced(i + 1, LogicVector::FromSignal(level(bit)));
+            }
+            const std::string caseId = std::string(id) + "-" + std::to_string(row);
+            Check(caseId.c_str(), engine.PinSignal(output, 0) == level(adder ? ones % 2 : ones == 2) &&
+                  (!adder || engine.PinSignal(output + 1, 0) == level(ones >= 2)),
+                  "Example output matches its truth table row");
+        }
+    };
+    check("EX-H", "half-adder.sfproj", 2, 5, true);
+    check("EX-F", "full-adder.sfproj", 3, 5, true);
+    check("EX-A", "basic-and.sfproj", 2, 4, false);
+}
+}
 
 int main(int argc, char** argv)
 {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     wxInitializer wx;
     if (!wx.IsOk()) return 3;
     UseUtf8NarrowStrings();
@@ -243,5 +394,10 @@ int main(int argc, char** argv)
     CheckHistory(*lib);
     CheckEditing(*lib, wxString::FromUTF8(argv[1]));
     CheckHalfAdder(*lib, wxString::FromUTF8(argv[2]));
+    if (argc == 4)
+    {
+        CheckRecovery(wxFileName(wxString::FromUTF8(argv[1])).GetPath(), wxString::FromUTF8(argv[2]));
+        CheckExamples(*lib, wxString::FromUTF8(argv[3]));
+    }
     return failed == 0 ? 0 : 1;
 }

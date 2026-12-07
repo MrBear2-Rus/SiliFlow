@@ -29,6 +29,7 @@
     <ClCompile Include="core\Circuit.cpp" />
     <ClCompile Include="core\Library.cpp" />
     <ClCompile Include="core\Project.cpp" />
+    <ClCompile Include="core\Recovery.cpp" />
     <ClCompile Include="core\Command.cpp" />
     <ClCompile Include="core\Align.cpp" />
     <ClCompile Include="core\AppSettings.cpp" />
@@ -73,6 +74,7 @@
     <ClInclude Include="core\Circuit.h" />
     <ClInclude Include="core\Library.h" />
     <ClInclude Include="core\Project.h" />
+    <ClInclude Include="core\Recovery.h" />
     <ClInclude Include="core\Command.h" />
     <ClInclude Include="core\Align.h" />
     <ClInclude Include="core\AppSettings.h" />

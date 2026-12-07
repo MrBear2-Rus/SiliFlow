@@ -46,6 +46,9 @@
     <ClCompile Include="core\Project.cpp">
       <Filter>core</Filter>
     </ClCompile>
+    <ClCompile Include="core\Recovery.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="core\Command.cpp">
       <Filter>core</Filter>
     </ClCompile>
@@ -151,6 +154,9 @@
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Project.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Recovery.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Command.h">

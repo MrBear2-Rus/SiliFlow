@@ -242,7 +242,10 @@ void CanvasNoteBook::OnTabRightUp(wxAuiNotebookEvent& event)
                 s->name = newName;
                 SetPageText(static_cast<size_t>(m_contextPage), newName);
                 m_pages[m_contextPage].first = newName;
+                if (m_services->project->topSheetName == name)
+                    m_services->project->topSheetName = newName;
                 m_services->project->activeSheetName = newName;
+                m_services->project->MarkDirty();
                 m_services->NotifySheetChanged();
                 m_services->NotifyActiveSheetChanged();
             }

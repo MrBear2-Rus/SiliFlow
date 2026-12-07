@@ -33,6 +33,7 @@ void UndoStack::Push(std::unique_ptr<Command> cmd)
     m_redo.clear();
 
     while (m_undo.size() > m_limit) m_undo.pop_front();
+    if (m_onChanged) m_onChanged();
 }
 
 bool UndoStack::Undo(CircuitSheet& sheet)
@@ -43,6 +44,7 @@ bool UndoStack::Undo(CircuitSheet& sheet)
     m_undo.pop_back();
     cmd->Undo(sheet);
     m_redo.push_back(std::move(cmd));
+    if (m_onChanged) m_onChanged();
     return true;
 }
 
@@ -54,6 +56,7 @@ bool UndoStack::Redo(CircuitSheet& sheet)
     m_redo.pop_back();
     cmd->Redo(sheet);
     m_undo.push_back(std::move(cmd));
+    if (m_onChanged) m_onChanged();
     return true;
 }
 

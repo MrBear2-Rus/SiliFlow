@@ -1,0 +1,199 @@
+{
+  "lastVerilogSync": 0,
+  "sheets": [
+    {
+      "nextCompId": 5,
+      "annotations": [],
+      "wires": [
+        {
+          "left": {
+            "pos": {
+              "x": 95,
+              "y": 125
+            },
+            "comp": 1,
+            "pin": 0
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 95,
+                "y": 125
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 125
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 145
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 235,
+                "y": 145
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 235,
+              "y": 145
+            },
+            "comp": 3,
+            "pin": 0
+          },
+          "id": 1
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 95,
+              "y": 195
+            },
+            "comp": 2,
+            "pin": 0
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 95,
+                "y": 195
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 195
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 165,
+                "y": 175
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 235,
+                "y": 175
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 235,
+              "y": 175
+            },
+            "comp": 3,
+            "pin": 1
+          },
+          "id": 2
+        },
+        {
+          "left": {
+            "pos": {
+              "x": 315,
+              "y": 160
+            },
+            "comp": 3,
+            "pin": 2
+          },
+          "signal": "Z",
+          "points": [
+            {
+              "pos": {
+                "x": 315,
+                "y": 160
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 415,
+                "y": 160
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "pos": {
+              "x": 415,
+              "y": 160
+            },
+            "comp": 4,
+            "pin": 0
+          },
+          "id": 3
+        }
+      ],
+      "name": "main",
+      "nextWireId": 4,
+      "components": [
+        {
+          "id": 1,
+          "type": "input",
+          "value": "",
+          "y": 110,
+          "mirrored": false,
+          "width": 1,
+          "x": 55,
+          "label": "A",
+          "rotation": 0
+        },
+        {
+          "id": 2,
+          "type": "input",
+          "value": "",
+          "y": 180,
+          "mirrored": false,
+          "width": 1,
+          "x": 55,
+          "label": "B",
+          "rotation": 0
+        },
+        {
+          "id": 3,
+          "type": "and",
+          "value": "",
+          "y": 130,
+          "mirrored": false,
+          "width": 1,
+          "x": 235,
+          "label": "AND",
+          "rotation": 0
+        },
+        {
+          "id": 4,
+          "type": "output",
+          "value": "",
+          "y": 145,
+          "mirrored": false,
+          "width": 1,
+          "x": 415,
+          "label": "Y",
+          "rotation": 0
+        }
+      ]
+    }
+  ],
+  "version": 2,
+  "top": "main",
+  "name": "Basic AND",
+  "format": "siliFlow-project"
+}
