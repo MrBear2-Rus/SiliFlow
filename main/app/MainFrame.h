@@ -10,6 +10,7 @@
 // =============================================================================
 
 #include "AppContext.h"
+#include "core/AppSettings.h"
 
 #include <wx/aui/aui.h>
 #include <wx/frame.h>
@@ -88,6 +89,15 @@ private:
     /// 有未保存改动时询问是否保存。返回 false 表示用户取消了当前操作。
     bool ConfirmDiscardChanges();
 
+    // ---- 编辑偏好 ----
+    //  唯一数据源是 m_settings（core/AppSettings）。改动后调 ApplyGridPreferences()
+    //  写回所有画布，再 SaveAppSettings() 落盘。
+    void ApplyGridPreferences();  ///< 把网格档位 / 吸附 / 网格显示写回所有画布并刷新
+    void LoadPreferences();       ///< 启动时读盘并应用
+    void StorePreferences();      ///< 落盘（失败只记日志，不打断操作）
+
+    AppSettings m_settings;
+
     void RebuildNotebook();
 
     // ---- 仿真 ----
@@ -118,9 +128,18 @@ private:
     // ---- 编辑 ----
     void OnEditUndo(wxCommandEvent& event);
     void OnEditRedo(wxCommandEvent& event);
+    void OnEditCut(wxCommandEvent& event);
+    void OnEditCopy(wxCommandEvent& event);
+    void OnEditPaste(wxCommandEvent& event);
+    void OnEditClone(wxCommandEvent& event);
     void OnEditDelete(wxCommandEvent& event);
     void OnEditSelectAll(wxCommandEvent& event);
+    void OnEditAlign(wxCommandEvent& event);
+    void OnEditDistribute(wxCommandEvent& event);
+    void OnEditRenumberLabels(wxCommandEvent& event);
     void OnEditNotImplemented(wxCommandEvent& event);
+    void OnEditPreferences(wxCommandEvent& event);
+    void OnUpdateEdit(wxUpdateUIEvent& event);
 
     // ---- 视图 ----
     void OnViewZoomIn(wxCommandEvent& event);
@@ -131,6 +150,8 @@ private:
     void OnViewTogglePinNames(wxCommandEvent& event);
     void OnViewToggleLabels(wxCommandEvent& event);
     void OnViewTogglePanel(wxCommandEvent& event);
+    void OnViewGridStep(wxCommandEvent& event);
+    void OnViewSnapToggle(wxCommandEvent& event);
     void OnUpdateView(wxUpdateUIEvent& event);
 
     // ---- 工具 ----

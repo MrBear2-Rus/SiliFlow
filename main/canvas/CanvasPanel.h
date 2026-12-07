@@ -75,6 +75,16 @@ public:
     // ---- 网格吸附 ----
     bool SnapEnabled() const { return m_snapEnabled; }
     void SetSnapEnabled(bool on) { m_snapEnabled = on; }
+
+    /// 吸附网格档位（5 / 10 / 20）。传非法值会被钳到最近的合法档。
+    int GridStep() const { return m_gridStep; }
+    /// 同时更新绘制用的网格步长，保证「吸附格」与「画出来的格」永远一致。
+    void SetGridStep(int step)
+    {
+        m_gridStep = grid::ClampGridStep(step);
+        m_options.gridStep = m_gridStep;
+    }
+
     /// 按当前吸附设置处理落点（Shift 临时关闭由事件处理器传 false）
     Point Snap(const Point& canvasPoint, bool forceOff = false) const;
 
@@ -135,6 +145,7 @@ private:
     std::unique_ptr<CanvasEventHandler> m_handler;
 
     bool m_snapEnabled = true;
+    int m_gridStep = grid::kDefaultStep;
 };
 
 }  // namespace sf

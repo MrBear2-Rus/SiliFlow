@@ -1,6 +1,9 @@
 #include "SelfCheck.h"
 
+#include "Align.h"
+#include "AppSettings.h"
 #include "Circuit.h"
+#include "Clipboard.h"
 #include "Command.h"
 #include "Library.h"
 #include "Project.h"
@@ -9,7 +12,9 @@
 
 #include <wx/string.h>
 
+#include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace sf
 {
@@ -227,6 +232,394 @@ int RunCoreSelfCheck(wxString* report)
     r.Check(pinsSame, wxString::Format("往返后全部引脚坐标一致（%zu 个引脚）", pinBefore.size()));
 
     r.Check(sheet->ToJson() == snapshot, "二次序列化结果与首次逐字节一致");
+
+    // ---------------------------------------------------------------- 对齐 / 分布
+    r.Section("对齐与分布");
+    {
+        // 算法在 core/Align.cpp，是纯函数，这里直接调，不需要画布。
+        // 布局：5 个尺寸不同的元件，摆成参差的位置。
+        auto alignProj = Project::CreateNew(lib.get());
+        CircuitSheet* as = alignProj->Top();
+
+        const wxString alignKinds[] = {"and", "not", "input", "led", "and3"};
+        const Point alignPos[] = {Point(100, 100), Point(260, 40), Point(420, 220), Point(180, 320),
+                                  Point(520, 160)};
+        std::vector<ComponentInstance*> five;
+        for (int i = 0; i < 5; ++i)
+            if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                five.push_back(as->AddComponent(*d, alignPos[i]));
+        r.Check(five.size() == 5, wxString::Format("对齐用例：放置 5 个元件（实际 %zu）", five.size()));
+
+        const Rect box = UnionBounds(five);
+        r.Check(!box.IsEmpty(), wxString::Format("并集包围盒 = %dx%d", box.GetWidth(), box.GetHeight()));
+
+        // ---- 6 种对齐 ----
+        struct AlignCase
+        {
+            AlignMode mode;
+            const char* what;
+        };
+        const AlignCase cases[] = {
+            {AlignMode::Left, "左对齐"},    {AlignMode::HCenter, "水平居中"}, {AlignMode::Right, "右对齐"},
+            {AlignMode::Top, "上对齐"},     {AlignMode::VCenter, "垂直居中"}, {AlignMode::Bottom, "下对齐"},
+        };
+
+        for (const AlignCase& c : cases)
+        {
+            // 每种模式都从同一份初始布局重来，互不干扰
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                    comps.push_back(s->AddComponent(*d, alignPos[i]));
+
+            const Json before = s->ToJson();
+            const std::vector<Point> deltas = ComputeAlignDeltas(comps, c.mode);
+            ApplyDeltas(comps, deltas);
+
+            const Rect b = UnionBounds(comps);
+            bool ok = true;
+            for (const ComponentInstance* comp : comps)
+            {
+                const Rect r2 = comp->Bounds();
+                switch (c.mode)
+                {
+                case AlignMode::Left:    ok = ok && r2.GetLeft() == b.GetLeft(); break;
+                case AlignMode::HCenter: ok = ok && (r2.GetLeft() + r2.GetWidth() / 2) == (b.GetLeft() + b.GetWidth() / 2); break;
+                case AlignMode::Right:   ok = ok && r2.GetRight() == b.GetRight(); break;
+                case AlignMode::Top:     ok = ok && r2.GetTop() == b.GetTop(); break;
+                case AlignMode::VCenter: ok = ok && (r2.GetTop() + r2.GetHeight() / 2) == (b.GetTop() + b.GetHeight() / 2); break;
+                case AlignMode::Bottom:  ok = ok && r2.GetBottom() == b.GetBottom(); break;
+                }
+            }
+            r.Check(ok, wxString::Format("%s：5 个元件全部对齐到包围盒对应边", c.what));
+
+            // 对齐只动一个轴，另一个轴必须原样
+            bool otherAxisKept = true;
+            for (int i = 0; i < 5; ++i)
+            {
+                const bool horizontal = (c.mode == AlignMode::Left || c.mode == AlignMode::HCenter ||
+                                         c.mode == AlignMode::Right);
+                if (horizontal && comps[i]->pos.y != alignPos[i].y) otherAxisKept = false;
+                if (!horizontal && comps[i]->pos.x != alignPos[i].x) otherAxisKept = false;
+            }
+            r.Check(otherAxisKept, wxString::Format("%s：只动一个轴，另一轴坐标不变", c.what));
+            (void)before;
+        }
+
+        // ---- 已经对齐时不再产生位移（对应「不留空撤销记录」）----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                if (const ComponentDef* d = lib->Find(alignKinds[i]))
+                    comps.push_back(s->AddComponent(*d, Point(200, 100 + i * 120)));
+
+            ApplyDeltas(comps, ComputeAlignDeltas(comps, AlignMode::Left));
+            const std::vector<Point> again = ComputeAlignDeltas(comps, AlignMode::Left);
+            r.Check(AllZero(again), "已左对齐后再算一次，位移全为 0（不会留下空事务）");
+        }
+
+        // ---- 少于 2 个元件：不动 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            ComponentInstance* only = p->Top()->AddComponent(*lib->Find("and"), Point(300, 300));
+            const std::vector<Point> d = ComputeAlignDeltas({only}, AlignMode::Left);
+            r.Check(d.size() == 1 && AllZero(d), "只选中 1 个元件时对齐不产生位移");
+        }
+
+        // ---- 水平等距 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            const Point spread[] = {Point(100, 100), Point(140, 100), Point(600, 100), Point(260, 100),
+                                    Point(900, 100)};
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                comps.push_back(s->AddComponent(*lib->Find("and"), spread[i]));
+
+            const int halfW = comps.front()->boxSize.x / 2;
+            const std::vector<Point> deltas = ComputeDistributeDeltas(comps, DistributeMode::Horizontal);
+            ApplyDeltas(comps, deltas);
+
+            std::vector<int> centers;
+            for (const ComponentInstance* c : comps) centers.push_back(c->Center().x);
+            std::sort(centers.begin(), centers.end());
+
+            int minGap = 0, maxGap = 0;
+            for (size_t i = 1; i < centers.size(); ++i)
+            {
+                const int gap = centers[i] - centers[i - 1];
+                if (i == 1)
+                    minGap = maxGap = gap;
+                else
+                {
+                    minGap = std::min(minGap, gap);
+                    maxGap = std::max(maxGap, gap);
+                }
+            }
+            r.Check(maxGap - minGap <= 1,
+                    wxString::Format("水平等距：相邻中心间距一致（最小 %d / 最大 %d）", minGap, maxGap));
+
+            r.Check(centers.front() == 100 + halfW && centers.back() == 900 + halfW,
+                    "水平等距：最左最右两个元件保持不动");
+        }
+
+        // ---- 垂直等距 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            const Point spread[] = {Point(100, 100), Point(100, 130), Point(100, 700), Point(100, 260),
+                                    Point(100, 1000)};
+            std::vector<ComponentInstance*> comps;
+            for (int i = 0; i < 5; ++i)
+                comps.push_back(s->AddComponent(*lib->Find("and"), spread[i]));
+
+            ApplyDeltas(comps, ComputeDistributeDeltas(comps, DistributeMode::Vertical));
+
+            std::vector<int> centers;
+            for (const ComponentInstance* c : comps) centers.push_back(c->Center().y);
+            std::sort(centers.begin(), centers.end());
+
+            bool even = true;
+            const int gap0 = centers[1] - centers[0];
+            for (size_t i = 2; i < centers.size(); ++i)
+                if (std::abs((centers[i] - centers[i - 1]) - gap0) > 1) even = false;
+            r.Check(even, "垂直等距：相邻中心间距一致");
+        }
+
+        // ---- 少于 3 个元件：不动 ----
+        {
+            auto p = Project::CreateNew(lib.get());
+            CircuitSheet* s = p->Top();
+            ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+            ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(500, 100));
+            const std::vector<Point> d = ComputeDistributeDeltas({a1, a2}, DistributeMode::Horizontal);
+            r.Check(d.size() == 2 && AllZero(d), "只选中 2 个元件时分布不产生位移");
+        }
+    }
+
+    // ---------------------------------------------------------------- 标签编号
+    r.Section("标签自动编号");
+    {
+        auto p = Project::CreateNew(lib.get());
+        CircuitSheet* s = p->Top();
+
+        // 连续放 3 个与门：应为 U1 / U2 / U3
+        ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+        ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(100, 220));
+        ComponentInstance* a3 = s->AddComponent(*lib->Find("and"), Point(100, 340));
+        r.Check(a1->label == "U1" && a2->label == "U2" && a3->label == "U3",
+                wxString::Format("连续放 3 个与门 → %s / %s / %s", a1->label, a2->label, a3->label));
+
+        // 逻辑门共用 U 族（前缀相同就不允许重名），or 门接在 U3 后面
+        ComponentInstance* o1 = s->AddComponent(*lib->Find("or"), Point(300, 100));
+        r.Check(o1->label == "U4", wxString::Format("or 门与与门共用 U 族 → %s（期望 U4）", o1->label));
+
+        // 端口用类型名前缀，单独一族，从 1 开始
+        ComponentInstance* in1 = s->AddComponent(*lib->Find("input"), Point(500, 100));
+        ComponentInstance* in2 = s->AddComponent(*lib->Find("input"), Point(500, 220));
+        r.Check(in1->label == "input1" && in2->label == "input2",
+                wxString::Format("输入端口编号 → %s / %s", in1->label, in2->label));
+
+        // 删掉 U2 再放一个：取最大值 +1 = U5，不复用 2
+        s->RemoveComponent(a2->id);
+        ComponentInstance* a4 = s->AddComponent(*lib->Find("and"), Point(100, 460));
+        r.Check(a4->label == "U5", wxString::Format("删掉 U2 后再放一个 → %s（期望 U5，跳号不复用）", a4->label));
+
+        // 用户手改过的标签保留
+        a3->label = "CLK";
+        r.Check(s->IsDefaultLabel(a3->label, "U") == false, "手改标签 CLK 不被判定为默认样式");
+        r.Check(s->NextLabel(*lib->Find("and")) == "U6",
+                wxString::Format("手改的 CLK 不占号，下一个仍是 %s（期望 U6）",
+                                 s->NextLabel(*lib->Find("and"))));
+
+        // ---- 批量重编 ----
+        const int changed = s->RenumberLabels();
+        r.Check(changed > 0, wxString::Format("批量重编改动了 %d 个标签", changed));
+
+        std::set<wxString> labels;
+        bool clkKept = false;
+        bool allDefault = true;
+        for (const auto& c : s->components)
+        {
+            labels.insert(c->label);
+            if (c->label == "CLK") clkKept = true;
+            const wxString prefix = CircuitSheet::LabelPrefixFor(*c->def);
+            if (!CircuitSheet::IsDefaultLabel(c->label, prefix) && c->label != "CLK") allDefault = false;
+        }
+        r.Check(labels.size() == s->components.size(), "重编后全图标签无重复");
+        r.Check(clkKept, "重编保留手改过的 CLK");
+        r.Check(allDefault, "重编后其余标签都是默认样式");
+
+        // 重编后 U 族应被压成连续的 U1 / U2 / U3 / U4（跳号被收回）
+        // 重编后 U 族应被压成连续的 U1 / U2 / U3（CLK 是手改的，不参与）
+        std::vector<int> uIndexes;
+        for (const auto& c : s->components)
+        {
+            int idx = 0;
+            if (CircuitSheet::IsDefaultLabel(c->label, "U", &idx)) uIndexes.push_back(idx);
+        }
+        std::sort(uIndexes.begin(), uIndexes.end());
+        wxString dump;
+        for (const auto& c : s->components) dump << c->label << " ";
+        r.Info("重编后标签：" + dump);
+        r.Check(uIndexes.size() == 3 && uIndexes[0] == 1 && uIndexes[1] == 2 && uIndexes[2] == 3,
+                wxString::Format("重编后 U 族被压成 U1..U3（实际 %zu 个 U 标签）", uIndexes.size()));
+
+        // 再重编一次应该零改动（幂等）
+        r.Check(s->RenumberLabels() == 0, "已是最小编号时再次重编零改动");
+
+        // ---- 粘贴时重编标签 ----
+        {
+            auto cp = Project::CreateNew(lib.get());
+            CircuitSheet* cs = cp->Top();
+            ComponentInstance* src1 = cs->AddComponent(*lib->Find("and"), Point(100, 100));
+            ComponentInstance* src2 = cs->AddComponent(*lib->Find("and"), Point(100, 220));
+            src1->selected = true;
+            src2->selected = true;
+
+            const Json fragment = Clipboard::Serialize(*cs);
+            const Clipboard::PasteResult pr =
+                Clipboard::Paste(*cs, fragment, lib.get(), Point(grid::kFine, grid::kFine));
+
+            std::set<wxString> pastedLabels;
+            wxString pasteDump;
+            for (int cid : pr.compIds)
+                if (const ComponentInstance* c = cs->FindComponent(cid))
+                {
+                    pastedLabels.insert(c->label);
+                    pasteDump << c->label << " ";
+                }
+            r.Info("粘贴出的标签：" + pasteDump);
+
+            r.Check(pastedLabels.size() == 2, wxString::Format("粘贴 2 个元件，标签各不相同（%zu 个不同）",
+                                                               pastedLabels.size()));
+            // 原件已占 U1 / U2，粘贴件应接在后面（U3 / U4）
+            r.Check(pastedLabels.count("U1") == 0 && pastedLabels.count("U2") == 0,
+                    "粘贴出的标签不与原件的 U1 / U2 重名");
+
+            // 手改过的标签在粘贴时保留
+            src1->label = "CLK";
+            const Json fragment2 = Clipboard::Serialize(*cs);
+            const Clipboard::PasteResult pr2 =
+                Clipboard::Paste(*cs, fragment2, lib.get(), Point(grid::kFine * 2, grid::kFine * 2));
+            bool clkCopied = false;
+            for (int cid : pr2.compIds)
+                if (const ComponentInstance* c = cs->FindComponent(cid))
+                    if (c->label == "CLK") clkCopied = true;
+            r.Check(clkCopied, "粘贴时保留手改过的标签 CLK");
+        }
+    }
+
+    // ---------------------------------------------------------------- 网格档位
+    r.Section("网格档位与吸附");
+    {
+        // 三档吸附：落点必须是档位的整数倍
+        const int steps[] = {5, 10, 20};
+        for (int step : steps)
+        {
+            bool allOnGrid = true;
+            for (int v = 0; v < 200; v += 7)
+            {
+                const int snapped = SnapValue(v, step);
+                if (snapped % step != 0) allOnGrid = false;
+            }
+            r.Check(allOnGrid, wxString::Format("%dpx 档：SnapValue 结果都是 %d 的倍数", step, step));
+        }
+
+        // 档位越大，吸附越粗：同一个点在不同档位下落点不同
+        const Point probe(17, 33);
+        r.Check(SnapPoint(probe, 5) == Point(15, 35), "5px 档：17,33 → 15,35");
+        r.Check(SnapPoint(probe, 10) == Point(20, 30), "10px 档：17,33 → 20,30");
+        r.Check(SnapPoint(probe, 20) == Point(20, 40), "20px 档：17,33 → 20,40");
+
+        // step <= 0 表示不吸附，原值返回
+        r.Check(SnapPoint(probe, 0) == probe, "档位 0 表示不吸附，原值返回");
+
+        // 非法档位被钳到最近的合法档
+        r.Check(grid::ClampGridStep(7) == 5, "非法档位 7 钳到 5");
+        r.Check(grid::ClampGridStep(14) == 10 || grid::ClampGridStep(14) == 20,
+                wxString::Format("非法档位 14 钳到最近合法档（实际 %d）", grid::ClampGridStep(14)));
+        r.Check(grid::ClampGridStep(100) == 20, "非法档位 100 钳到 20");
+        r.Check(grid::ClampGridStep(-3) == 5, "负档位钳到 5");
+        r.Check(grid::ClampGridStep(grid::kFine) == grid::kDefaultStep, "默认档位保持不变");
+
+        // 档位只影响落点，不影响元件自身的引脚间距（连线吸附半径是绝对值）
+        r.Check(grid::kStepCount == 3, wxString::Format("档位数量 = %d（5 / 10 / 20）", grid::kStepCount));
+    }
+
+    // ---------------------------------------------------------------- 偏好设置
+    r.Section("偏好设置");
+    {
+        // 默认值必须与既有行为一致（10px、吸附开、网格显示开）
+        const AppSettings defaults;
+        r.Check(defaults.gridStep == grid::kDefaultStep, wxString::Format("默认网格档 = %d", defaults.gridStep));
+        r.Check(defaults.snapEnabled, "默认吸附开启");
+        r.Check(defaults.showGrid, "默认显示网格");
+        r.Check(defaults.autoSaveSeconds > 0,
+                wxString::Format("默认自动保存间隔 = %d 秒", defaults.autoSaveSeconds));
+
+        // 脏值必须被钳住（配置文件可能被手工改过）
+        AppSettings dirty;
+        dirty.gridStep = 37;
+        dirty.autoSaveSeconds = -99;
+        dirty.Sanitize();
+        r.Check(dirty.gridStep == 20, wxString::Format("脏网格档 37 钳到 %d", dirty.gridStep));
+        r.Check(dirty.autoSaveSeconds == AppSettings::kAutoSaveMin,
+                wxString::Format("负间隔钳到 %d", dirty.autoSaveSeconds));
+
+        AppSettings tooBig;
+        tooBig.autoSaveSeconds = 99999;
+        tooBig.Sanitize();
+        r.Check(tooBig.autoSaveSeconds == AppSettings::kAutoSaveMax,
+                wxString::Format("超大间隔钳到 %d", tooBig.autoSaveSeconds));
+
+        // 比较运算（「取消」时用来判断有没有真的改过）
+        AppSettings a, b;
+        r.Check(a == b, "两份默认设置相等");
+        b.gridStep = 20;
+        r.Check(a != b, "改了网格档后两份设置不相等");
+
+        // 摘要文字不能崩、要包含关键数字
+        const wxString desc = a.Describe();
+        r.Check(desc.Contains("10px") && desc.Contains("吸附开"), "摘要包含网格档与吸附状态");
+    }
+
+    // ---------------------------------------------------------------- 批量改位宽
+    r.Section("批量改位宽");
+    {
+        auto p = Project::CreateNew(lib.get());
+        CircuitSheet* s = p->Top();
+
+        ComponentInstance* a1 = s->AddComponent(*lib->Find("and"), Point(100, 100));
+        ComponentInstance* a2 = s->AddComponent(*lib->Find("and"), Point(100, 220));
+        ComponentInstance* a3 = s->AddComponent(*lib->Find("and"), Point(100, 340));
+        std::vector<ComponentInstance*> three = {a1, a2, a3};
+
+        r.Check(a1->width == 1, "初始位宽 = 1");
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "4") == 3, "批量改位宽改动 3 个");
+        r.Check(a1->width == 4 && a2->width == 4 && a3->width == 4, "三个元件位宽都变成 4");
+
+        const int pinWidth = a1->pins.empty() ? -1 : a1->pins.front().width;
+        r.Check(pinWidth == 4, wxString::Format("引脚位宽跟着变成 4（实际 %d）", pinWidth));
+
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "4") == 0, "已全部是 4 位时再次设置，零改动");
+
+        CircuitSheet::ApplyPropertyTo(three, "width", "999");
+        r.Check(a1->width == kMaxBusWidth, wxString::Format("超范围钳到 %d", kMaxBusWidth));
+        CircuitSheet::ApplyPropertyTo(three, "width", "-5");
+        r.Check(a1->width == 1, "负位宽钳到 1");
+
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "width", "abc") == 0, "非数字位宽不产生改动");
+        r.Check(CircuitSheet::ApplyPropertyTo({}, "width", "4") == 0, "空集合零改动");
+
+        // 标签不支持批量设置（必须唯一）
+        r.Check(CircuitSheet::ApplyPropertyTo(three, "label", "GATE") == 0, "批量改标签被拒绝（标签必须唯一）");
+        r.Check(a1->label == "U1", wxString::Format("拒绝后标签保持原样（%s）", a1->label));
+    }
 
     // ---------------------------------------------------------------- 撤销
     r.Section("撤销栈");
@@ -540,6 +933,17 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(v.Resize(8).ToUnsigned() == 10, "展宽到 8 位值不变");
         r.Check(LogicVector::FromText("11", 2).Concat(LogicVector::FromText("00", 2)).ToText() == "1100",
                 "拼接 11 + 00 = 1100");
+
+        // 文本比目标位宽短时按最高位符号扩展：
+        // 强制高电平必须是 1111 而不是 0001（后者其余位是 Z，显示成 ZZZ1）
+        r.Check(LogicVector::FromText("1", 4).ToText() == "1111", "FromText(\"1\",4) 符号扩展成 1111");
+        r.Check(LogicVector::FromText("0", 4).ToText() == "0000", "FromText(\"0\",4) 符号扩展成 0000");
+        r.Check(LogicVector::FromText("X", 4).ToText() == "XXXX", "FromText(\"X\",4) 扩展成 XXXX");
+        r.Check(LogicVector::FromText("10", 4).ToText() == "1110",
+                "FromText(\"10\",4) 符号扩展成 1110（最高位是 1 就补 1）");
+        r.Check(LogicVector::FromText("01", 4).ToText() == "0001",
+                "FromText(\"01\",4) 符号扩展成 0001（最高位是 0 就补 0）");
+        r.Check(LogicVector::FromText("1", 1).ToText() == "1", "位宽相同时不扩展");
         r.Check(LogicVector::FromInt(0xA5, 8).ToText() == "10100101", "FromInt 0xA5 → 10100101");
 
         const LogicVector ze = LogicVector::FromText("1Z");
@@ -552,6 +956,148 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(LogicVector::ResolveDrivers({LogicVector::FromText("0"), LogicVector::FromText("1")}, 1) ==
                     LogicVector::FromText("X"),
                 "驱动归并：0 + 1 = X");
+    }
+
+    // ---------------------------------------------------------------- 剪贴板
+    r.Section("剪贴板：复制 / 粘贴");
+    {
+        auto clipProj = Project::CreateNew(lib.get());
+        CircuitSheet* cs = clipProj->Top();
+
+        const auto setWidth = [](ComponentInstance* c, int w)
+        {
+            c->width = w;
+            if (c->def != nullptr) c->Rebuild(*c->def);
+        };
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            return cs->AddWire(ea, eb);
+        };
+
+        // 3 个元件 + 2 根内部导线，其中一个元件是 4 位宽
+        ComponentInstance* in = cs->AddComponent(*lib->Find("input"), Point(80, 100));
+        ComponentInstance* ga = cs->AddComponent(*lib->Find("and"), Point(300, 100));
+        ComponentInstance* out = cs->AddComponent(*lib->Find("output"), Point(520, 100));
+        setWidth(in, 4);
+        setWidth(ga, 4);
+        setWidth(out, 4);
+
+        // input 引脚 0 = Y；and 引脚 0=A、1=B、2=Y；output 引脚 0 = A
+        link(in, 0, ga, 0);
+        link(ga, 2, out, 0);
+
+        const size_t compsBefore = cs->components.size();
+        const size_t wiresBefore = cs->wires.size();
+        const int inputId = in->id;
+
+        // 只选中元件：验证「两端都在选中集内」的导线自动随行
+        for (auto& c : cs->components) c->selected = true;
+
+        const Json fragment = Clipboard::Serialize(*cs);
+        r.Check(Clipboard::HasContent(fragment), "选中 3 个元件可序列化为非空片段");
+        r.Check(Has(fragment, "components") && fragment["components"].size() == 3,
+                wxString::Format("片段含元件 %zu 个（期望 3）",
+                                 Has(fragment, "components") ? fragment["components"].size() : 0));
+        r.Check(Has(fragment, "wires") && fragment["wires"].size() == 2,
+                wxString::Format("片段含两端都在选中集内的导线 %zu 根（期望 2）",
+                                 Has(fragment, "wires") ? fragment["wires"].size() : 0));
+
+        // 字段完备性：元件带全 defType/pos/rotation/mirrored/label/value/width，
+        // 导线带 strokeWidth 与控制点
+        {
+            bool fieldsOk = false;
+            if (Has(fragment, "components") && !fragment["components"].empty())
+            {
+                const Json& ce = fragment["components"][0];
+                fieldsOk = Has(ce, "defType") && Has(ce, "pos") && Has(ce, "rotation") &&
+                           Has(ce, "mirrored") && Has(ce, "label") && Has(ce, "value") &&
+                           Has(ce, "width");
+            }
+            bool wireFieldsOk = false;
+            if (Has(fragment, "wires") && !fragment["wires"].empty())
+            {
+                const Json& we = fragment["wires"][0];
+                wireFieldsOk = Has(we, "strokeWidth") && Has(we, "points") && !we["points"].empty();
+            }
+            r.Check(fieldsOk && wireFieldsOk,
+                    "片段字段完备（defType/pos/rotation/mirrored/label/value/width + "
+                    "strokeWidth/points）");
+        }
+
+        const Clipboard::PasteResult pr =
+            Clipboard::Paste(*cs, fragment, lib.get(), Point(grid::kFine, grid::kFine));
+
+        r.Check(cs->components.size() == compsBefore * 2,
+                wxString::Format("粘贴后元件数翻倍 %zu → %zu", compsBefore, cs->components.size()));
+        r.Check(cs->wires.size() == wiresBefore * 2,
+                wxString::Format("粘贴后导线数翻倍 %zu → %zu", wiresBefore, cs->wires.size()));
+
+        // 自检 1：全图 id 不冲突
+        {
+            std::set<int> compIds, wireIds;
+            bool unique = true;
+            for (const auto& c : cs->components)
+                if (!compIds.insert(c->id).second) unique = false;
+            for (const auto& w : cs->wires)
+                if (!wireIds.insert(w->id).second) unique = false;
+            r.Check(unique, wxString::Format("粘贴后全图 id 唯一（元件 %zu / 导线 %zu）",
+                                             cs->components.size(), cs->wires.size()));
+        }
+
+        // 自检 2：内部导线连接关系保持 —— 粘贴出的导线两端都接在粘贴出的元件上
+        {
+            std::set<int> pastedComps(pr.compIds.begin(), pr.compIds.end());
+            bool connected = pr.wireIds.size() == 2;
+            for (int wid : pr.wireIds)
+            {
+                const Wire* w = cs->FindWire(wid);
+                if (w == nullptr || !w->left.Attached() || !w->right.Attached() ||
+                    pastedComps.count(w->left.compId) == 0 ||
+                    pastedComps.count(w->right.compId) == 0)
+                    connected = false;
+            }
+            r.Check(connected, "粘贴出的导线两端都接在粘贴出的元件上（连接关系保持）");
+        }
+
+        // 自检 3：位宽不丢 —— 粘贴出的 4 位元件仍是 4 位
+        {
+            bool widthKept = true;
+            int found = 0;
+            for (int cid : pr.compIds)
+            {
+                const ComponentInstance* c = cs->FindComponent(cid);
+                if (c != nullptr && c->defType == "input")
+                {
+                    ++found;
+                    if (c->width != 4) widthKept = false;
+                }
+            }
+            r.Check(widthKept && found == 1,
+                    wxString::Format("粘贴出的 input 位宽保持 4（找到 %d 个）", found));
+        }
+
+        // 粘贴位置带网格偏移，不与原件完全重叠
+        {
+            const ComponentInstance* orig = cs->FindComponent(inputId);
+            const ComponentInstance* copy = nullptr;
+            for (int cid : pr.compIds)
+            {
+                const ComponentInstance* c = cs->FindComponent(cid);
+                if (c != nullptr && c->defType == "input" && c != orig) copy = c;
+            }
+            r.Check(orig != nullptr && copy != nullptr && copy->pos != orig->pos,
+                    "粘贴件带网格偏移，不与原元件重合");
+        }
     }
 
     // ---------------------------------------------------------------- 汇总
