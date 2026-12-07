@@ -29,8 +29,25 @@ wxMenuBar* CreateMainMenuBar()
     edit->Append(wxID_CUT, "剪切\tCtrl+X");
     edit->Append(wxID_COPY, "复制\tCtrl+C");
     edit->Append(wxID_PASTE, "粘贴\tCtrl+V");
+    edit->Append(ID_EDIT_CLONE, "就地克隆\tCtrl+D", "在当前选中集旁复制一份（不进剪贴板）");
     edit->Append(wxID_DELETE, "删除\tDel");
     edit->AppendSeparator();
+
+    auto* align = new wxMenu;
+    align->Append(ID_ALIGN_LEFT, "左对齐", "把所有选中元件的左边缘对到最左那个");
+    align->Append(ID_ALIGN_HCENTER, "水平居中", "把所有选中元件的垂直中轴对到包围盒中线");
+    align->Append(ID_ALIGN_RIGHT, "右对齐", "把所有选中元件的右边缘对到最右那个");
+    align->AppendSeparator();
+    align->Append(ID_ALIGN_TOP, "上对齐", "把所有选中元件的上边缘对到最上那个");
+    align->Append(ID_ALIGN_VCENTER, "垂直居中", "把所有选中元件的水平中轴对到包围盒中线");
+    align->Append(ID_ALIGN_BOTTOM, "下对齐", "把所有选中元件的下边缘对到最下那个");
+    align->AppendSeparator();
+    align->Append(ID_DISTRIBUTE_HORIZONTAL, "水平等距", "首尾不动，中间元件按中心水平等间隔重排");
+    align->Append(ID_DISTRIBUTE_VERTICAL, "垂直等距", "首尾不动，中间元件按中心垂直等间隔重排");
+    edit->AppendSubMenu(align, "对齐与分布");
+    edit->Append(ID_RENUMBER_LABELS, "批量重编号标签", "把当前图纸的默认标签重排成 U1 U2 …，跳号不复用（手改过的标签不动）");
+    edit->AppendSeparator();
+
     edit->Append(wxID_SELECTALL, "全选\tCtrl+A");
     edit->AppendSeparator();
     edit->Append(wxID_PREFERENCES, "偏好设置…");
@@ -46,6 +63,15 @@ wxMenuBar* CreateMainMenuBar()
     view->AppendCheckItem(ID_VIEW_SHOW_GRID, "显示网格", "切换网格显示");
     view->AppendCheckItem(ID_VIEW_SHOW_PIN_NAMES, "显示引脚名");
     view->AppendCheckItem(ID_VIEW_SHOW_LABELS, "显示元件标签");
+    view->AppendSeparator();
+
+    auto* gridMenu = new wxMenu;
+    gridMenu->AppendRadioItem(ID_GRID_STEP_5, "5 px");
+    gridMenu->AppendRadioItem(ID_GRID_STEP_10, "10 px");
+    gridMenu->AppendRadioItem(ID_GRID_STEP_20, "20 px");
+    gridMenu->AppendSeparator();
+    gridMenu->AppendCheckItem(ID_SNAP_TOGGLE, "吸附到网格\tShift 临时关闭");
+    view->AppendSubMenu(gridMenu, "网格与吸附");
     view->AppendSeparator();
 
     auto* panels = new wxMenu;

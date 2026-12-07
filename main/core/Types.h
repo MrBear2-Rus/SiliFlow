@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sf
 {
@@ -37,7 +38,53 @@ namespace grid
 {
 constexpr int kFine = 10;
 constexpr int kCoarse = 50;
+
+/// 吸附网格的可选档位（逻辑像素）。偏好对话框只允许在这几档里选，
+/// 免得出现 7px 这种既不贴引脚又不贴常见格距的值。
+constexpr int kSteps[] = {5, 10, 20};
+constexpr int kStepCount = 3;
+
+/// 默认档位：保持与旧行为一致（10px）。
+constexpr int kDefaultStep = kFine;
+
+/// 把任意值钳到最近的合法档位。用于读配置时容错。
+inline int ClampGridStep(int step)
+{
+    int best = kDefaultStep;
+    int bestDiff = -1;
+    for (int i = 0; i < kStepCount; ++i)
+    {
+        const int diff = std::abs(step - kSteps[i]);
+        if (bestDiff < 0 || diff < bestDiff)
+        {
+            bestDiff = diff;
+            best = kSteps[i];
+        }
+    }
+    return best;
+}
 }  // namespace grid
+
+// -----------------------------------------------------------------------------
+//  批量对齐 / 分布
+// -----------------------------------------------------------------------------
+//  放在 L2 而不是 canvas：app 层的菜单只认这两个枚举，panels/ 也不必横向依赖 canvas。
+// -----------------------------------------------------------------------------
+enum class AlignMode
+{
+    Left,    ///< 左边缘对齐
+    HCenter, ///< 水平居中（垂直中轴对齐）
+    Right,   ///< 右边缘对齐
+    Top,     ///< 上边缘对齐
+    VCenter, ///< 垂直居中（水平中轴对齐）
+    Bottom   ///< 下边缘对齐
+};
+
+enum class DistributeMode
+{
+    Horizontal, ///< 水平等距（按中心 x 排序，首尾不动）
+    Vertical    ///< 垂直等距（按中心 y 排序，首尾不动）
+};
 
 /// 把单个坐标吸附到网格（grid <= 0 表示不吸附，原值返回）。
 inline int SnapValue(int v, int step)

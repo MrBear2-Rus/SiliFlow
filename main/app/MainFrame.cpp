@@ -1,6 +1,8 @@
 #include "MainFrame.h"
 
 #include "MainMenuBar.h"
+#include "Preferences.h"
+#include "PreferencesDialog.h"
 #include "canvas/CanvasEventHandler.h"
 #include "canvas/CanvasNoteBook.h"
 #include "canvas/CanvasPanel.h"
@@ -14,7 +16,9 @@
 
 #include <wx/aboutdlg.h>
 #include <wx/choice.h>
+#include <wx/clipbrd.h>
 #include <wx/cursor.h>
+#include <wx/dataobj.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcclient.h>
 #include <wx/filedlg.h>
@@ -44,6 +48,32 @@ namespace
 CanvasEventHandler* HandlerOf(CanvasPanel* canvas)
 {
     return canvas == nullptr ? nullptr : canvas->Handler();
+}
+
+/// 把文本写进系统剪贴板。wxClipboard 的存取集中在 app 层，core 只处理 JSON 片段。
+bool WriteClipboardText(const wxString& text)
+{
+    if (!wxTheClipboard->Open()) return false;
+
+    wxTheClipboard->Clear();
+    const bool ok = wxTheClipboard->SetData(new wxTextDataObject(text));
+    wxTheClipboard->Close();
+    return ok;
+}
+
+/// 从系统剪贴板读出文本；没有文本时返回空串。
+wxString ReadClipboardText()
+{
+    wxString text;
+    if (!wxTheClipboard->Open()) return text;
+
+    if (wxTheClipboard->IsSupported(wxDF_UNICODETEXT) || wxTheClipboard->IsSupported(wxDF_TEXT))
+    {
+        wxTextDataObject data;
+        if (wxTheClipboard->GetData(data)) text = data.GetText();
+    }
+    wxTheClipboard->Close();
+    return text;
 }
 
 /// 节拍频率菜单项 → Hz
@@ -447,6 +477,9 @@ MainFrame::MainFrame(const wxString& title)
     BindMenuHandlers();
     SetupAuiLayout();
 
+    // 偏好要在画布建好之后应用（ApplyGridPreferences 会写回每一页）
+    LoadPreferences();
+
     // 自动节拍定时器（S1 只有组合逻辑，跑起来主要是把 tick 计数推着走）
     m_simTimer.SetOwner(this);
     Bind(wxEVT_TIMER, &MainFrame::OnSimTimer, this);
@@ -737,6 +770,8 @@ void MainFrame::WireServices()
     {
         RebindSim();
         UpdateUndoMenuState();
+        // 新建 / 切换图纸后，把当前网格偏好补到这张画布上（新页默认是出厂值）
+        ApplyGridPreferences();
         if (m_property != nullptr) m_property->RefreshFromSelection();
         if (m_tree != nullptr) m_tree->Rebuild();
         SyncToolBar();
@@ -783,6 +818,21 @@ void MainFrame::WireServices()
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->SelectAll();
     };
 
+    m_ctx.cmdAlign = [this](AlignMode mode)
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->AlignSelection(mode);
+    };
+
+    m_ctx.cmdDistribute = [this](DistributeMode mode)
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->DistributeSelection(mode);
+    };
+
+    m_ctx.cmdRenumberLabels = [this]
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->RenumberLabels();
+    };
+
     m_ctx.editComponent = [this](int compId, const wxString& prop, const wxString& value)
     {
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->ApplyComponentProperty(compId, prop, value);
@@ -791,6 +841,17 @@ void MainFrame::WireServices()
     m_ctx.editWire = [this](int wireId, const wxString& prop, const wxString& value)
     {
         if (CanvasEventHandler* h = HandlerOf(ActiveCanvas())) h->ApplyWireProperty(wireId, prop, value);
+    };
+
+    m_ctx.editSelection = [this](const wxString& prop, const wxString& value) -> int
+    {
+        if (CanvasEventHandler* h = HandlerOf(ActiveCanvas()))
+        {
+            const int changed = h->ApplySelectionProperty(prop, value);
+            if (changed > 0) m_ctx.NotifyUndoStateChanged();
+            return changed;
+        }
+        return 0;
     };
 
     m_ctx.cmdHighlightNet = [this](const wxString& netName)
@@ -827,16 +888,22 @@ void MainFrame::WireServices()
 
     m_ctx.cmdSimTogglePin = [this](int compId)
     {
-        if (!m_ctx.Sim().TogglePin(compId)) return;
+        if (!m_ctx.Sim().TogglePin(compId))
+        {
+            m_ctx.Log(wxString::Format("翻转失败：元件 #%d 不是可翻转的输入端口。", compId));
+            return;
+        }
 
         const sim::SimEngine& eng = m_ctx.Sim();
         const CircuitSheet* sheet = ActiveSheet();
         const ComponentInstance* c = sheet == nullptr ? nullptr : sheet->FindComponent(compId);
 
+        // 用整条引脚的位向量显示（多位时是 1010 而不是单个 0）
+        const LogicVector v = eng.PinValue(compId, 0);
         m_ctx.Log(wxString::Format("翻转 %s → %s",
                                    c == nullptr ? wxString::Format("#%d", compId)
                                                 : (c->label.IsEmpty() ? c->defType : c->label),
-                                   LogicSignalName(eng.PinSignal(compId, 0))));
+                                   v.ToText()));
         RefreshSimViews();
     };
 
@@ -845,9 +912,15 @@ void MainFrame::WireServices()
         sim::SimEngine& eng = m_ctx.Sim();
 
         if (level.IsEmpty())
+        {
             eng.ClearForced(compId);
+        }
         else
-            eng.SetForced(compId, LogicVector::FromText(level));
+        {
+            // 按引脚位宽展开：4 位元件设「高电平」得到 1111，而不是 1（其余位会变成 Z）。
+            const int w = eng.PinWidth(compId, 0);
+            eng.SetForced(compId, LogicVector::FromText(level, w));
+        }
 
         RefreshSimViews();
 
@@ -874,12 +947,24 @@ void MainFrame::BindMenuHandlers()
 
     Bind(wxEVT_MENU, &MainFrame::OnEditUndo, this, wxID_UNDO);
     Bind(wxEVT_MENU, &MainFrame::OnEditRedo, this, wxID_REDO);
+    Bind(wxEVT_MENU, &MainFrame::OnEditCut, this, wxID_CUT);
+    Bind(wxEVT_MENU, &MainFrame::OnEditCopy, this, wxID_COPY);
+    Bind(wxEVT_MENU, &MainFrame::OnEditPaste, this, wxID_PASTE);
+    Bind(wxEVT_MENU, &MainFrame::OnEditClone, this, ID_EDIT_CLONE);
     Bind(wxEVT_MENU, &MainFrame::OnEditDelete, this, wxID_DELETE);
     Bind(wxEVT_MENU, &MainFrame::OnEditSelectAll, this, wxID_SELECTALL);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_CUT);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_COPY);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PASTE);
-    Bind(wxEVT_MENU, &MainFrame::OnEditNotImplemented, this, wxID_PREFERENCES);
+    Bind(wxEVT_MENU, &MainFrame::OnEditAlign, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
+    Bind(wxEVT_MENU, &MainFrame::OnEditDistribute, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
+    Bind(wxEVT_MENU, &MainFrame::OnEditRenumberLabels, this, ID_RENUMBER_LABELS);
+    Bind(wxEVT_MENU, &MainFrame::OnEditPreferences, this, wxID_PREFERENCES);
+
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_CUT);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_COPY);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_PASTE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, wxID_DELETE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_EDIT_CLONE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_ALIGN_LEFT, ID_ALIGN_BOTTOM);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateEdit, this, ID_DISTRIBUTE_HORIZONTAL, ID_DISTRIBUTE_VERTICAL);
 
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomIn, this, ID_VIEW_ZOOM_IN);
     Bind(wxEVT_MENU, &MainFrame::OnViewZoomOut, this, ID_VIEW_ZOOM_OUT);
@@ -893,6 +978,10 @@ void MainFrame::BindMenuHandlers()
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_TREE);
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_WAVE);
     Bind(wxEVT_MENU, &MainFrame::OnViewTogglePanel, this, ID_PANEL_CONSOLE);
+    Bind(wxEVT_MENU, &MainFrame::OnViewGridStep, this, ID_GRID_STEP_5, ID_GRID_STEP_20);
+    Bind(wxEVT_MENU, &MainFrame::OnViewSnapToggle, this, ID_SNAP_TOGGLE);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_GRID_STEP_5, ID_GRID_STEP_20);
+    Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_SNAP_TOGGLE);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_GRID);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_PIN_NAMES);
     Bind(wxEVT_UPDATE_UI, &MainFrame::OnUpdateView, this, ID_VIEW_SHOW_LABELS);
@@ -978,6 +1067,11 @@ void MainFrame::UpdateStatusBar()
                       2);
     else
         SetStatusText("—", 2);
+
+    // 第二栏默认由光标刷新，这里只在没收到光标事件时补一个网格状态
+    SetStatusText(wxString::Format("网格 %dpx  %s", m_settings.gridStep,
+                                   m_settings.snapEnabled ? "吸附开" : "吸附关"),
+                  1);
 }
 
 void MainFrame::UpdateUndoMenuState()
@@ -1013,6 +1107,43 @@ void MainFrame::RefreshAllPanels()
     m_tree->Rebuild();
     UpdateTitle();
     UpdateStatusBar();
+}
+
+void MainFrame::ApplyGridPreferences()
+{
+    m_settings.Sanitize();
+
+    if (m_notebook != nullptr)
+    {
+        for (CanvasPanel* canvas : m_notebook->AllCanvases())
+        {
+            canvas->SetGridStep(m_settings.gridStep);
+            canvas->SetSnapEnabled(m_settings.snapEnabled);
+            canvas->Options().showGrid = m_settings.showGrid;
+            canvas->Refresh(false);
+        }
+    }
+
+    m_ctx.NotifyStatus(wxString::Format("网格 %dpx  │  %s", m_settings.gridStep,
+                                        m_settings.snapEnabled ? "吸附开" : "吸附关"));
+}
+
+void MainFrame::LoadPreferences()
+{
+    m_settings = LoadAppSettings();
+    ApplyGridPreferences();
+
+    // 首次运行（注册表里什么都没有）时把默认值写一份，
+    // 这样「改过偏好 → 重启」的路径至少有一个已知的起点可对比。
+    StorePreferences();
+}
+
+void MainFrame::StorePreferences()
+{
+    if (SaveAppSettings(m_settings))
+        m_ctx.Log("偏好已保存：" + m_settings.Describe());
+    else
+        m_ctx.Log("偏好设置保存失败（可能没有写权限），本次运行内仍然生效。");
 }
 
 void MainFrame::RebuildNotebook()
@@ -1301,6 +1432,114 @@ void MainFrame::OnEditRedo(wxCommandEvent& WXUNUSED(event))
     m_ctx.NotifyUndoStateChanged();
 }
 
+void MainFrame::OnEditCopy(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const wxString json = handler->SerializeSelection();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("没有选中的元件可复制。");
+        return;
+    }
+
+    if (!WriteClipboardText(json))
+    {
+        m_ctx.Log("无法写入系统剪贴板。");
+        return;
+    }
+    m_ctx.Log("已复制到剪贴板。");
+}
+
+void MainFrame::OnEditCut(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    CircuitSheet* sheet = ActiveSheet();
+    if (handler == nullptr || sheet == nullptr || sheet->SelectionCount() == 0) return;
+
+    const wxString json = handler->SerializeSelection();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("没有选中的元件可剪切。");
+        return;
+    }
+
+    if (!WriteClipboardText(json))
+    {
+        m_ctx.Log("无法写入系统剪贴板，剪切已取消。");
+        return;
+    }
+
+    // 复制完成后再删除；删除自带事务，整段剪切只记一步撤销
+    handler->DeleteSelection();
+    m_ctx.Log("已剪切到剪贴板。");
+}
+
+void MainFrame::OnEditPaste(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const wxString json = ReadClipboardText();
+    if (json.IsEmpty())
+    {
+        m_ctx.Log("剪贴板为空。");
+        return;
+    }
+
+    const int pasted = handler->PasteFragment(json);
+    if (pasted == 0)
+        m_ctx.Log("剪贴板里没有可粘贴的元件。");
+    else
+        m_ctx.Log(wxString::Format("已粘贴 %d 个元件。", pasted));
+}
+
+void MainFrame::OnEditClone(wxCommandEvent& WXUNUSED(event))
+{
+    CanvasEventHandler* handler = HandlerOf(ActiveCanvas());
+    if (handler == nullptr) return;
+
+    const int cloned = handler->CloneSelection();
+    if (cloned > 0) m_ctx.Log(wxString::Format("已克隆 %d 个元件。", cloned));
+}
+
+void MainFrame::OnUpdateEdit(wxUpdateUIEvent& event)
+{
+    const CircuitSheet* sheet = ActiveSheet();
+    const bool hasSheet = sheet != nullptr;
+    const bool hasSelection = hasSheet && sheet->SelectionCount() > 0;
+
+    switch (event.GetId())
+    {
+    case wxID_CUT:
+    case wxID_COPY:
+    case wxID_DELETE:
+    case ID_EDIT_CLONE:
+        event.Enable(hasSelection);
+        break;
+    case wxID_PASTE:
+        event.Enable(hasSheet);
+        break;
+    case ID_ALIGN_LEFT:
+    case ID_ALIGN_HCENTER:
+    case ID_ALIGN_RIGHT:
+    case ID_ALIGN_TOP:
+    case ID_ALIGN_VCENTER:
+    case ID_ALIGN_BOTTOM:
+        // 对齐至少要两个元件才有意义
+        event.Enable(hasSheet && sheet->SelectedComponents().size() >= 2);
+        break;
+    case ID_DISTRIBUTE_HORIZONTAL:
+    case ID_DISTRIBUTE_VERTICAL:
+        // 分布至少要三个（中间才有可分配的对象）
+        event.Enable(hasSheet && sheet->SelectedComponents().size() >= 3);
+        break;
+    default:
+        break;
+    }
+}
+
 void MainFrame::OnEditDelete(wxCommandEvent& WXUNUSED(event))
 {
     m_ctx.Delete();
@@ -1311,10 +1550,89 @@ void MainFrame::OnEditSelectAll(wxCommandEvent& WXUNUSED(event))
     m_ctx.SelectAll();
 }
 
+void MainFrame::OnEditAlign(wxCommandEvent& event)
+{
+    const int id = event.GetId();
+
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        AlignMode mode = AlignMode::Left;
+        switch (id)
+        {
+        case ID_ALIGN_LEFT:    mode = AlignMode::Left; break;
+        case ID_ALIGN_HCENTER: mode = AlignMode::HCenter; break;
+        case ID_ALIGN_RIGHT:   mode = AlignMode::Right; break;
+        case ID_ALIGN_TOP:     mode = AlignMode::Top; break;
+        case ID_ALIGN_VCENTER: mode = AlignMode::VCenter; break;
+        case ID_ALIGN_BOTTOM:  mode = AlignMode::Bottom; break;
+        default: return;
+        }
+        handler->AlignSelection(mode);
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    // 没有活动画布时退回 Services 回调（保持与其它命令同一条路径）
+    switch (id)
+    {
+    case ID_ALIGN_LEFT:    m_ctx.Align(AlignMode::Left); break;
+    case ID_ALIGN_HCENTER: m_ctx.Align(AlignMode::HCenter); break;
+    case ID_ALIGN_RIGHT:   m_ctx.Align(AlignMode::Right); break;
+    case ID_ALIGN_TOP:     m_ctx.Align(AlignMode::Top); break;
+    case ID_ALIGN_VCENTER: m_ctx.Align(AlignMode::VCenter); break;
+    case ID_ALIGN_BOTTOM:  m_ctx.Align(AlignMode::Bottom); break;
+    default: break;
+    }
+}
+
+void MainFrame::OnEditDistribute(wxCommandEvent& event)
+{
+    const int id = event.GetId();
+    const DistributeMode mode =
+        (id == ID_DISTRIBUTE_VERTICAL) ? DistributeMode::Vertical : DistributeMode::Horizontal;
+
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        handler->DistributeSelection(mode);
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    m_ctx.Distribute(mode);
+}
+
+void MainFrame::OnEditRenumberLabels(wxCommandEvent& WXUNUSED(event))
+{
+    if (CanvasEventHandler* handler = HandlerOf(ActiveCanvas()))
+    {
+        const int changed = handler->RenumberLabels();
+        if (changed == 0) m_ctx.Log("标签已经是最小编号，无需重排。");
+        m_ctx.NotifyUndoStateChanged();
+        return;
+    }
+
+    m_ctx.RenumberLabels();
+}
+
 void MainFrame::OnEditNotImplemented(wxCommandEvent& event)
 {
     wxUnusedVar(event);
-    m_ctx.Log("该功能尚未实现（骨架版暂只提供删除与全选）。");
+    m_ctx.Log("该功能尚未实现。");
+}
+
+void MainFrame::OnEditPreferences(wxCommandEvent& WXUNUSED(event))
+{
+    PreferencesDialog dlg(this, m_settings);
+    if (dlg.ShowModal() != wxID_OK) return;  // 取消：什么都不写
+
+    const AppSettings before = m_settings;
+    m_settings = dlg.Result();
+    if (m_settings == before) return;  // 没改动就不落盘
+
+    ApplyGridPreferences();
+    StorePreferences();
+    UpdateStatusBar();
+    m_ctx.Log("偏好已更新：" + m_settings.Describe());
 }
 
 // =============================================================================
@@ -1350,11 +1668,10 @@ void MainFrame::OnViewZoomReset(wxCommandEvent& WXUNUSED(event))
 
 void MainFrame::OnViewToggleGrid(wxCommandEvent& event)
 {
-    if (CanvasPanel* c = ActiveCanvas())
-    {
-        c->Options().showGrid = event.IsChecked();
-        c->Refresh(false);
-    }
+    // 网格显示是全局偏好，不是单页属性：切换后所有画布一起变，并落盘
+    m_settings.showGrid = event.IsChecked();
+    ApplyGridPreferences();
+    StorePreferences();
 }
 
 void MainFrame::OnViewTogglePinNames(wxCommandEvent& event)
@@ -1423,11 +1740,37 @@ void MainFrame::OnUpdateView(wxUpdateUIEvent& event)
 
     switch (event.GetId())
     {
-    case ID_VIEW_SHOW_GRID:     event.Check(c->Options().showGrid); break;
+    case ID_VIEW_SHOW_GRID:     event.Check(m_settings.showGrid); break;
     case ID_VIEW_SHOW_PIN_NAMES: event.Check(c->Options().showPinNames); break;
     case ID_VIEW_SHOW_LABELS:   event.Check(c->Options().showLabels); break;
+    case ID_GRID_STEP_5:        event.Check(m_settings.gridStep == 5); break;
+    case ID_GRID_STEP_10:       event.Check(m_settings.gridStep == 10); break;
+    case ID_GRID_STEP_20:       event.Check(m_settings.gridStep == 20); break;
+    case ID_SNAP_TOGGLE:        event.Check(m_settings.snapEnabled); break;
     default: break;
     }
+}
+
+void MainFrame::OnViewGridStep(wxCommandEvent& event)
+{
+    switch (event.GetId())
+    {
+    case ID_GRID_STEP_5:  m_settings.gridStep = 5; break;
+    case ID_GRID_STEP_10: m_settings.gridStep = 10; break;
+    case ID_GRID_STEP_20: m_settings.gridStep = 20; break;
+    default: return;
+    }
+    ApplyGridPreferences();
+    StorePreferences();
+    UpdateStatusBar();
+}
+
+void MainFrame::OnViewSnapToggle(wxCommandEvent& event)
+{
+    m_settings.snapEnabled = event.IsChecked();
+    ApplyGridPreferences();
+    StorePreferences();
+    UpdateStatusBar();
 }
 
 // =============================================================================

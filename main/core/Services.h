@@ -11,6 +11,8 @@
 
 #include <wx/string.h>
 
+#include "Types.h"
+
 #include <functional>
 
 namespace sf
@@ -77,11 +79,23 @@ struct Services
     /// 修改导线属性：prop ∈ { "signal" }
     std::function<void(int wireId, const wxString& prop, const wxString& value)> editWire;
 
+    /// 批量修改选中元件的某个属性（多选时属性面板用，目前只用于 width）。
+    /// 整批只记一步撤销。返回实际改动个数。
+    std::function<int(const wxString& prop, const wxString& value)> editSelection;
+
     std::function<void()> cmdRotate;
     std::function<void()> cmdMirror;
     std::function<void()> cmdDelete;
     std::function<void()> cmdSelectAll;
     std::function<void(const wxString& type)> cmdBeginPlacement;
+
+    /// 批量对齐 / 分布。由 MainFrame 注入、转发到当前画布；
+    /// 菜单在 panels/ 与 app/ 里，因此这里不 include canvas。
+    std::function<void(AlignMode mode)> cmdAlign;
+    std::function<void(DistributeMode mode)> cmdDistribute;
+
+    /// 批量重编当前图纸的默认标签（U1 U2 … / input1 input2 …），跳号不复用。
+    std::function<void()> cmdRenumberLabels;
 
     /// 把某个网络对应的导线高亮并滚动到视野中央（波形 ↔ 画布联动）
     std::function<void(const wxString& netName)> cmdHighlightNet;
@@ -113,6 +127,11 @@ struct Services
     {
         if (editWire) editWire(wireId, prop, value);
     }
+    /// 批量改属性，返回实际改动个数（属性面板用来写「已修改 N 个」的日志）。
+    int EditSelectionCount(const wxString& prop, const wxString& value) const
+    {
+        return editSelection ? editSelection(prop, value) : 0;
+    }
     void Rotate() const
     {
         if (cmdRotate) cmdRotate();
@@ -132,6 +151,18 @@ struct Services
     void BeginPlacement(const wxString& type) const
     {
         if (cmdBeginPlacement) cmdBeginPlacement(type);
+    }
+    void Align(AlignMode mode) const
+    {
+        if (cmdAlign) cmdAlign(mode);
+    }
+    void Distribute(DistributeMode mode) const
+    {
+        if (cmdDistribute) cmdDistribute(mode);
+    }
+    void RenumberLabels() const
+    {
+        if (cmdRenumberLabels) cmdRenumberLabels();
     }
     void HighlightNet(const wxString& netName) const
     {

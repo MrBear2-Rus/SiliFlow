@@ -23,6 +23,7 @@ CanvasPanel::CanvasPanel(wxWindow* parent, Services* services, wxWindowID id)
     m_view.scale = 1.0;
     m_view.offset = wxRealPoint(40, 40);
     m_view.clientSize = GetClientSize();
+    m_options.gridStep = m_gridStep;
 
     m_handler = std::make_unique<CanvasEventHandler>(this);
 
@@ -159,7 +160,7 @@ void CanvasPanel::CenterOn(const Point& canvasPoint)
 Point CanvasPanel::Snap(const Point& canvasPoint, bool forceOff) const
 {
     if (forceOff || !m_snapEnabled) return canvasPoint;
-    return SnapPoint(canvasPoint, grid::kFine);
+    return SnapPoint(canvasPoint, m_gridStep);
 }
 
 // -----------------------------------------------------------------------------
