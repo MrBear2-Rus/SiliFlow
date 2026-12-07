@@ -59,7 +59,7 @@ class AppToolBar;
 class MainFrame : public wxFrame
 {
 public:
-    explicit MainFrame(const wxString& title);
+    explicit MainFrame(const wxString& title, bool startupSmoke = false);
     ~MainFrame() override;
 
     /// 命令行 --selfcheck 时把结果打到「消息」面板
@@ -88,6 +88,10 @@ private:
 
     /// 有未保存改动时询问是否保存。返回 false 表示用户取消了当前操作。
     bool ConfirmDiscardChanges();
+    bool SaveCurrentProject(bool choosePath);
+    void ConfigureAutoSave();
+    void OnAutoSaveTimer(wxTimerEvent& event);
+    void OfferRecovery();
 
     // ---- 编辑偏好 ----
     //  唯一数据源是 m_settings（core/AppSettings）。改动后调 ApplyGridPreferences()
@@ -197,6 +201,7 @@ private:
 
     /// 自动节拍。放在这里而不是 core —— 定时器是界面层的事。
     wxTimer m_simTimer;
+    wxTimer m_autoSaveTimer;
     int m_simHz = 2;
 };
 

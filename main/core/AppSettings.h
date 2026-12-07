@@ -26,7 +26,7 @@ struct AppSettings
     bool snapEnabled = true;
     /// 画布是否绘制网格
     bool showGrid = true;
-    /// 自动保存间隔（秒）。0 = 关闭。D4 才真正接线。
+    /// 自动保存间隔（秒）。0 = 关闭。
     int autoSaveSeconds = 120;
 
     static constexpr int kAutoSaveMin = 0;

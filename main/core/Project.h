@@ -17,6 +17,9 @@ namespace sf
 
 class Library;
 
+bool ReadProjectFile(const wxString& path, std::string& bytes, wxString* err);
+bool WriteProjectFileAtomically(const wxString& path, const std::string& bytes, wxString* err);
+
 class Project
 {
 public:
