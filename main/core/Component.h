@@ -67,7 +67,7 @@ public:
     std::vector<Shape> shapes;
 
     wxString gate;  ///< Verilog 原语："and" / "or" / "not" / "nand" ... 空表示无对应
-    wxString kind;  ///< "port" / "clock" / "const" / "dff" / "mux" / "led" / ""
+    wxString kind;  ///< "port" / "clock" / "const" / "switch" / "dff" / "dffe" / "register" / "counter" / "decoder" / "comparator" / "addsub" / "probe" / "7seg" / "hex" / "splitter" / "tunnel" / "led" / ""
 
     /// 图元 + 引脚的并集包围盒，平移到以 (0,0) 为左上角。
     Rect LocalBounds() const;

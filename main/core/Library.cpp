@@ -519,6 +519,227 @@ std::unique_ptr<Library> Library::CreateBuiltin()
         lib->Add(std::move(d));
     }
 
+    // ---- 时序 ----
+    // 带使能的 D 触发器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "dffe";
+        d->name = "带使能 D 触发器";
+        d->category = "时序";
+        d->kind = "dffe";
+        d->description = "上升沿锁存：EN = 1 时 Q ← D，EN = 0 保持";
+        d->size = wxSize(80, 90);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 90)));
+        d->shapes.push_back(MakePoly({Point(0, 66), Point(10, 71), Point(0, 76)}, false));
+        d->shapes.push_back(MakeText(Point(24, 18), "D", 9, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(62, 18), "Q", 9, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(24, 48), "EN", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 18), PinDir::Input, "D", 0, false});
+        d->inputs.push_back(Pin{Point(0, 71), PinDir::Input, "CLK", 1, false, 1});
+        d->inputs.push_back(Pin{Point(0, 48), PinDir::Input, "EN", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 18), PinDir::Output, "Q", 0, false});
+        d->outputs.push_back(Pin{Point(80, 71), PinDir::Output, "QN", 1, false});
+        lib->Add(std::move(d));
+    }
+
+    // 带同步复位的寄存器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "register";
+        d->name = "寄存器";
+        d->category = "时序";
+        d->kind = "register";
+        d->description = "上升沿锁存；RST = 1 时在时钟沿同步清零";
+        d->size = wxSize(80, 90);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 90)));
+        d->shapes.push_back(MakePoly({Point(0, 68), Point(10, 73), Point(0, 78)}, false));
+        d->shapes.push_back(MakeText(Point(24, 16), "D", 9, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(60, 16), "Q", 9, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(24, 46), "RST", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 16), PinDir::Input, "D", 0, false});
+        d->inputs.push_back(Pin{Point(0, 73), PinDir::Input, "CLK", 1, false, 1});
+        d->inputs.push_back(Pin{Point(0, 46), PinDir::Input, "RST", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 16), PinDir::Output, "Q", 0, false});
+        lib->Add(std::move(d));
+    }
+
+    // 计数器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "counter";
+        d->name = "计数器";
+        d->category = "时序";
+        d->kind = "counter";
+        d->description = "上升沿 +1；RST = 1 清零，EN = 0 保持（位宽决定模值）";
+        d->size = wxSize(80, 100);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 100)));
+        d->shapes.push_back(MakePoly({Point(0, 72), Point(10, 77), Point(0, 82)}, false));
+        d->shapes.push_back(MakeText(Point(62, 26), "Q", 9, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(24, 26), "CNT", 8, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(24, 50), "RST", 8, palette::kTextDim, true));
+        d->shapes.push_back(MakeText(Point(24, 62), "EN", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 77), PinDir::Input, "CLK", 0, false, 1});
+        d->inputs.push_back(Pin{Point(0, 50), PinDir::Input, "RST", 1, false, 1});
+        d->inputs.push_back(Pin{Point(0, 62), PinDir::Input, "EN", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 30), PinDir::Output, "Q", 0, false});
+        lib->Add(std::move(d));
+    }
+
+    // ---- 组合件 ----
+    // 四选一
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "mux4";
+        d->name = "四选一";
+        d->category = "常用器件";
+        d->gate = "mux4";
+        d->description = "S1S0 选 A0~A3（多位）";
+        d->size = wxSize(70, 120);
+        d->shapes.push_back(MakePoly({Point(0, 0), Point(46, 0), Point(58, 24), Point(58, 96), Point(46, 120), Point(0, 120)}, true));
+        d->shapes.push_back(MakeText(Point(24, 60), "MUX4", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 12), PinDir::Input, "A0", 0, false});
+        d->inputs.push_back(Pin{Point(0, 36), PinDir::Input, "A1", 1, false});
+        d->inputs.push_back(Pin{Point(0, 60), PinDir::Input, "A2", 2, false});
+        d->inputs.push_back(Pin{Point(0, 84), PinDir::Input, "A3", 3, false});
+        d->inputs.push_back(Pin{Point(0, 104), PinDir::Input, "S0", 4, false, 1});
+        d->inputs.push_back(Pin{Point(20, 120), PinDir::Input, "S1", 5, false, 1});
+        d->outputs.push_back(Pin{Point(58, 60), PinDir::Output, "Y", 0, false});
+        lib->Add(std::move(d));
+    }
+
+    // 2→4 译码器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "decoder";
+        d->name = "2-4 译码器";
+        d->category = "常用器件";
+        d->kind = "decoder";
+        d->description = "A1A0 选中 Y0~Y3 中的一路（EN = 1 有效）";
+        d->size = wxSize(80, 100);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 100)));
+        d->shapes.push_back(MakeText(Point(26, 22), "DEC", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 12), PinDir::Input, "A0", 0, false, 1});
+        d->inputs.push_back(Pin{Point(0, 32), PinDir::Input, "A1", 1, false, 1});
+        d->inputs.push_back(Pin{Point(0, 52), PinDir::Input, "EN", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 64), PinDir::Output, "Y0", 0, false, 1});
+        d->outputs.push_back(Pin{Point(80, 76), PinDir::Output, "Y1", 1, false, 1});
+        d->outputs.push_back(Pin{Point(80, 88), PinDir::Output, "Y2", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 96), PinDir::Output, "Y3", 3, false, 1});
+        lib->Add(std::move(d));
+    }
+
+    // 比较器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "comparator";
+        d->name = "比较器";
+        d->category = "常用器件";
+        d->kind = "comparator";
+        d->description = "无符号比较：GT / EQ / LT 三路输出";
+        d->size = wxSize(80, 90);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 90)));
+        d->shapes.push_back(MakeText(Point(30, 84), "CMP", 8, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 20), PinDir::Input, "A", 0, false});
+        d->inputs.push_back(Pin{Point(0, 60), PinDir::Input, "B", 1, false});
+        d->outputs.push_back(Pin{Point(80, 14), PinDir::Output, "GT", 0, false, 1});
+        d->outputs.push_back(Pin{Point(80, 40), PinDir::Output, "EQ", 1, false, 1});
+        d->outputs.push_back(Pin{Point(80, 66), PinDir::Output, "LT", 2, false, 1});
+        lib->Add(std::move(d));
+    }
+
+    // 加减法器
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "addsub";
+        d->name = "加减法器";
+        d->category = "常用器件";
+        d->kind = "addsub";
+        d->description = "SUB = 0 做 A + B，SUB = 1 做 A − B";
+        d->size = wxSize(80, 100);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 80, 100)));
+        d->shapes.push_back(MakeText(Point(34, 50), "±", 14, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 20), PinDir::Input, "A", 0, false});
+        d->inputs.push_back(Pin{Point(0, 60), PinDir::Input, "B", 1, false});
+        d->inputs.push_back(Pin{Point(0, 88), PinDir::Input, "SUB", 2, false, 1});
+        d->outputs.push_back(Pin{Point(80, 26), PinDir::Output, "S", 0, false});
+        d->outputs.push_back(Pin{Point(80, 72), PinDir::Output, "COUT", 1, false, 1});
+        lib->Add(std::move(d));
+    }
+
+    // ---- I/O 件 ----
+    // 拨动开关
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "switch";
+        d->name = "拨动开关";
+        d->category = "输入输出";
+        d->kind = "switch";
+        d->description = "单击保持：0 ↔ 1";
+        d->size = wxSize(56, 44);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 56, 44)));
+        d->shapes.push_back(MakeLine(Point(14, 30), Point(42, 14)));
+        d->shapes.push_back(MakeCircle(Point(14, 30), 3));
+        d->shapes.push_back(MakeCircle(Point(42, 14), 3));
+        d->outputs.push_back(Pin{Point(56, 22), PinDir::Output, "Y", 0, false, 1});
+        lib->Add(std::move(d));
+    }
+
+    // 探针
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "probe";
+        d->name = "探针";
+        d->category = "输入输出";
+        d->kind = "probe";
+        d->description = "显示引脚上的当前值（支持多位）";
+        d->size = wxSize(56, 40);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 56, 40)));
+        d->shapes.push_back(MakeText(Point(28, 20), "P", 11, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 20), PinDir::Input, "A", 0, false});
+        lib->Add(std::move(d));
+    }
+
+    // 七段数码管
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "7seg";
+        d->name = "七段数码管";
+        d->category = "输入输出";
+        d->kind = "7seg";
+        d->description = "4 位十六进制输入，按七段样式显示 0~F";
+        d->size = wxSize(60, 96);
+
+        // 外框与未点亮的段（点亮由 CanvasRenderer 按仿真值覆盖）
+        d->shapes.push_back(MakeRect(Rect(0, 6, 60, 84)));
+        d->shapes.push_back(MakeLine(Point(12, 18), Point(48, 18), ui::kSeparator, 3));  // a
+        d->shapes.push_back(MakeLine(Point(50, 20), Point(50, 44), ui::kSeparator, 3));  // b
+        d->shapes.push_back(MakeLine(Point(50, 50), Point(50, 74), ui::kSeparator, 3));  // c
+        d->shapes.push_back(MakeLine(Point(12, 80), Point(48, 80), ui::kSeparator, 3));  // d
+        d->shapes.push_back(MakeLine(Point(10, 50), Point(10, 74), ui::kSeparator, 3));  // e
+        d->shapes.push_back(MakeLine(Point(10, 20), Point(10, 44), ui::kSeparator, 3));  // f
+        d->shapes.push_back(MakeLine(Point(12, 49), Point(48, 49), ui::kSeparator, 3));  // g
+
+        d->inputs.push_back(Pin{Point(0, 94), PinDir::Input, "D", 0, false, 4});
+        // 引脚放在底边，便于连线；坐标对齐到外框下方
+        d->inputs.back().pos = Point(30, 96);
+        lib->Add(std::move(d));
+    }
+
+    // 十六进制显示
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "hex";
+        d->name = "十六进制显示";
+        d->category = "输入输出";
+        d->kind = "hex";
+        d->description = "4 位输入，显示 0~F 一个字符";
+        d->size = wxSize(56, 48);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 56, 48)));
+        d->shapes.push_back(MakeText(Point(28, 24), "0", 14, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 24), PinDir::Input, "D", 0, false, 4});
+        lib->Add(std::move(d));
+    }
+
     return lib;
 }
 

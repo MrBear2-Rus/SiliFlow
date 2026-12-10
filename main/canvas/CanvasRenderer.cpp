@@ -25,6 +25,20 @@ wxFont MakeFont(int pointSize = ui::fontsize::kBody)
     return ui::Font(pointSize);
 }
 
+/// 七段数码管的段码：bit0..6 = a,b,c,d,e,f,g
+constexpr unsigned char kSegMask[16] = {
+    0x3F, 0x06, 0x5B, 0x4F,  // 0 1 2 3
+    0x66, 0x6D, 0x7D, 0x07,  // 4 5 6 7
+    0x7F, 0x6F, 0x77, 0x7C,  // 8 9 A b
+    0x39, 0x5E, 0x79, 0x71   // C d E F
+};
+
+wxChar HexDigitChar(unsigned value)
+{
+    static const wxChar kDigits[] = wxT("0123456789ABCDEF");
+    return kDigits[value & 0x0F];
+}
+
 }  // namespace
 
 // -----------------------------------------------------------------------------
@@ -277,6 +291,80 @@ void CanvasRenderer::DrawOneComponent(wxGraphicsContext* gc, const ComponentInst
             gc->SetBrush(wxBrush(LogicSignalColour(v)));
             gc->DrawEllipse(cc.x - r, cc.y - r, r * 2, r * 2);
             break;
+        }
+    }
+
+    // 拨动开关：合上时给本体填一层淡绿
+    if (!preview && opts.sim != nullptr && comp.def != nullptr && comp.def->kind == "switch" &&
+        opts.sim->PinSignal(comp.id, 0) == LogicSignal::One)
+    {
+        for (const Shape& s : comp.xShapes)
+        {
+            const RectShape* body = std::get_if<RectShape>(&s);
+            if (body == nullptr) continue;
+
+            gc->SetPen(*wxTRANSPARENT_PEN);
+            gc->SetBrush(wxBrush(wxColour(palette::kLogicOne.Red(), palette::kLogicOne.Green(),
+                                          palette::kLogicOne.Blue(), 56)));
+            gc->DrawRectangle(comp.pos.x + body->rect.x, comp.pos.y + body->rect.y, body->rect.width,
+                              body->rect.height);
+            break;
+        }
+    }
+
+    // 探针 / 十六进制显示 / 七段数码管：按仿真值显示读数
+    if (!preview && opts.sim != nullptr && comp.def != nullptr)
+    {
+        const wxString& kind = comp.def->kind;
+
+        if (kind == "probe")
+        {
+            const LogicVector v = opts.sim->PinValue(comp.id, 0);
+            const wxString text = v.ToDisplay();
+
+            gc->SetFont(ui::Font(ui::fontsize::kBody, true), palette::kText);
+            double tw = 0, th = 0;
+            gc->GetTextExtent(text, &tw, &th);
+            gc->DrawText(text, comp.pos.x + comp.boxSize.x + 6, comp.pos.y + (comp.boxSize.y - th) / 2.0);
+        }
+        else if (kind == "hex")
+        {
+            const LogicVector v = opts.sim->PinValue(comp.id, 0);
+            const bool known = v.AllKnown();
+            const wxString text = known ? wxString(HexDigitChar(static_cast<unsigned>(v.ToUnsigned())))
+                                        : wxString("?");
+
+            gc->SetFont(ui::Font(ui::fontsize::kDisplay, true), known ? palette::kText : palette::kLogicX);
+            double tw = 0, th = 0;
+            gc->GetTextExtent(text, &tw, &th);
+            gc->DrawText(text, comp.pos.x + (comp.boxSize.x - tw) / 2.0,
+                         comp.pos.y + (comp.boxSize.y - th) / 2.0);
+        }
+        else if (kind == "7seg")
+        {
+            const LogicVector v = opts.sim->PinValue(comp.id, 0);
+            if (v.AllKnown() && v.Width() >= 4)
+            {
+                const unsigned digit = static_cast<unsigned>(v.ToUnsigned() & 0xF);
+                const unsigned char mask = kSegMask[digit];
+
+                struct Seg
+                {
+                    Point a, b;
+                };
+                const Seg segs[7] = {{Point(12, 18), Point(48, 18)}, {Point(50, 20), Point(50, 44)},
+                                     {Point(50, 50), Point(50, 74)}, {Point(12, 80), Point(48, 80)},
+                                     {Point(10, 50), Point(10, 74)}, {Point(10, 20), Point(10, 44)},
+                                     {Point(12, 49), Point(48, 49)}};
+
+                gc->SetPen(wxPen(palette::kLogicX, 3));
+                for (int i = 0; i < 7; ++i)
+                {
+                    if ((mask & (1u << i)) == 0) continue;
+                    gc->StrokeLine(comp.pos.x + segs[i].a.x, comp.pos.y + segs[i].a.y,
+                                   comp.pos.x + segs[i].b.x, comp.pos.y + segs[i].b.y);
+                }
+            }
         }
     }
 

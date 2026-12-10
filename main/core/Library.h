@@ -44,7 +44,7 @@ public:
 
     Json ToJson() const;
 
-    /// 内置元件库（19 个 type / 24 个条目，含 3 入变体）。
+    /// 内置元件库（36 个条目：逻辑门 / 时序 / 常用器件 / 输入输出 / 布线）。
     static std::unique_ptr<Library> CreateBuiltin();
 
 private:
