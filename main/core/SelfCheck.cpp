@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "Shape.h"
 #include "sim/SimEngine.h"
+#include "sim/TruthTable.h"
 
 #include <wx/string.h>
 
@@ -62,12 +63,21 @@ int RunCoreSelfCheck(wxString* report)
     // ---------------------------------------------------------------- 元件库
     r.Section("元件库");
     auto lib = Library::CreateBuiltin();
-    r.Check(lib->Size() >= 19, wxString::Format("内置元件数量 = %zu（期望 >= 19）", lib->Size()));
+    r.Check(lib->Size() >= 36, wxString::Format("内置元件数量 = %zu（期望 >= 36）", lib->Size()));
     r.Check(lib->Find("nand") != nullptr, "能按 type 找到 nand");
     r.Check(lib->Find("不存在的元件") == nullptr, "查不到的 type 返回 nullptr");
     r.Check(!lib->Categories().empty(), wxString::Format("分类数 = %zu", lib->Categories().size()));
+    r.Check(lib->Find("counter") != nullptr && lib->Find("dffe") != nullptr && lib->Find("register") != nullptr,
+            "时序元件族齐全（counter / dffe / register）");
+    r.Check(lib->Find("mux4") != nullptr && lib->Find("decoder") != nullptr &&
+                lib->Find("comparator") != nullptr && lib->Find("addsub") != nullptr,
+            "组合元件族齐全（mux4 / decoder / comparator / addsub）");
+    r.Check(lib->Find("switch") != nullptr && lib->Find("probe") != nullptr && lib->Find("7seg") != nullptr &&
+                lib->Find("hex") != nullptr,
+            "显示与交互件齐全（switch / probe / 7seg / hex）");
 
     bool definitionsComplete = true;
+    bool allTagged = true;
     for (const ComponentDef* d : lib->All())
     {
         const bool ok = d->size.x > 0 && d->size.y > 0 && !d->shapes.empty() &&
@@ -76,8 +86,14 @@ int RunCoreSelfCheck(wxString* report)
         if (!ok) r.Info(wxString::Format("可疑元件：%s（size=%dx%d, shapes=%zu, in=%zu out=%zu）", d->type,
                                          d->size.x, d->size.y, d->shapes.size(), d->inputs.size(),
                                          d->outputs.size()));
+
+        // 没有 gate / kind 的元件在仿真里会被判「未知标签」，输出悬空 —— 一次性堵死
+        const bool tagged = d->IsGate() || !d->kind.IsEmpty();
+        allTagged = allTagged && tagged;
+        if (!tagged) r.Info(wxString::Format("未打标签：%s（仿真会判未知标签）", d->type));
     }
     r.Check(definitionsComplete, "逐个检查元件定义字段完备性（可疑项见上方 Info）");
+    r.Check(allTagged, "每个元件都有 gate 或 kind 标签");
 
     // ---------------------------------------------------------------- 变换
     r.Section("图元与元件变换");
@@ -814,6 +830,537 @@ int RunCoreSelfCheck(wxString* report)
         r.Check(cEng.PinSignal(ob->id, 0) == LogicSignal::X, "两个驱动源电平冲突 → X");
         r.Check(cEng.LastConflictCount() >= 1,
                 wxString::Format("冲突网络数 = %d", cEng.LastConflictCount()));
+    }
+
+    // ---------------------------------------------------------------- S2 时序
+    r.Section("仿真：S2 时序（上升沿 / 移位 / 计数）");
+    {
+        auto seqProj = Project::CreateNew(lib.get());
+        CircuitSheet* sq = seqProj->Top();
+
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            sq->AddWire(ea, eb);
+        };
+
+        ComponentInstance* data = sq->AddComponent(*lib->Find("input"), Point(40, 80));
+        ComponentInstance* clk = sq->AddComponent(*lib->Find("clock"), Point(40, 260));
+        ComponentInstance* ff1 = sq->AddComponent(*lib->Find("dff"), Point(260, 80));
+        ComponentInstance* ff2 = sq->AddComponent(*lib->Find("dff"), Point(520, 80));
+        ComponentInstance* out = sq->AddComponent(*lib->Find("output"), Point(780, 90));
+
+        // dff 引脚：0 = D、1 = CLK、2 = Q、3 = QN
+        link(data, 0, ff1, 0);
+        link(clk, 0, ff1, 1);
+        link(ff1, 2, ff2, 0);
+        link(clk, 0, ff2, 1);
+        link(ff2, 2, out, 0);
+
+        sim::SimEngine eng;
+        eng.Attach(sq);
+        eng.Evaluate();
+
+        r.Check(eng.LoopCount() == 0, "时钟 / 触发器链路没有组合环（时序元件是打断点）");
+        r.Check(eng.PinSignal(ff1->id, 2) == LogicSignal::Zero, "上电初始 Q = 0");
+        r.Check(eng.PinSignal(ff2->id, 2) == LogicSignal::Zero, "上电初始第二级 Q = 0");
+
+        // 输入 1，走两拍：数据一级一级右移
+        eng.SetForced(data->id, LogicVector(1, LogicSignal::One));
+        eng.Tick();
+        r.Check(eng.PinSignal(ff1->id, 2) == LogicSignal::One, "第 1 拍 ff1.Q = 1");
+        r.Check(eng.PinSignal(ff2->id, 2) == LogicSignal::Zero,
+                "第 1 拍 ff2.Q 仍是 0（同一拍统一采样，没有串两级）");
+        eng.Tick();
+        r.Check(eng.PinSignal(ff2->id, 2) == LogicSignal::One, "第 2 拍 ff2.Q = 1（2 位移位寄存器）");
+
+        // 输入 0，再走两拍
+        eng.SetForced(data->id, LogicVector(1, LogicSignal::Zero));
+        eng.Tick();
+        r.Check(eng.PinSignal(ff1->id, 2) == LogicSignal::Zero, "第 3 拍 ff1.Q 回到 0");
+        r.Check(eng.PinSignal(ff2->id, 2) == LogicSignal::One, "第 3 拍 ff2.Q 仍是 1");
+        eng.Tick();
+        r.Check(eng.PinSignal(ff2->id, 2) == LogicSignal::Zero, "第 4 拍 ff2.Q 回到 0");
+        r.Check(eng.TickCount() == 4, wxString::Format("tick 计数 = %d（期望 4）", eng.TickCount()));
+
+        // 时序状态绝不写回图纸数据：tick 前后 ToJson 完全一致
+        const Json beforeTick = sq->ToJson();
+        eng.Tick();
+        const Json afterTick = sq->ToJson();
+        r.Check(beforeTick == afterTick, "tick 不修改图纸数据（ToJson 前后一致）");
+
+        // 复位：强制电平 + 时序状态 + tick 全部归零
+        eng.Reset();
+        r.Check(eng.TickCount() == 0, "复位后 tick 归零");
+        r.Check(eng.PinSignal(ff1->id, 2) == LogicSignal::Zero &&
+                    eng.PinSignal(ff2->id, 2) == LogicSignal::Zero,
+                "复位后两级 Q 全部清零");
+    }
+
+    // ---------------------------------------------------------------- 计数器 / 带使能
+    {
+        auto cntProj = Project::CreateNew(lib.get());
+        CircuitSheet* cs2 = cntProj->Top();
+
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            cs2->AddWire(ea, eb);
+        };
+
+        ComponentInstance* clk = cs2->AddComponent(*lib->Find("clock"), Point(40, 160));
+        ComponentInstance* pinRst = cs2->AddComponent(*lib->Find("input"), Point(40, 320));
+        ComponentInstance* pinEn = cs2->AddComponent(*lib->Find("input"), Point(40, 440));
+        ComponentInstance* cnt = cs2->AddComponent(*lib->Find("counter"), Point(300, 140));
+        cnt->width = 4;
+        cnt->Rebuild(*lib->Find("counter"));
+
+        ComponentInstance* dataIn = cs2->AddComponent(*lib->Find("input"), Point(40, 560));
+        ComponentInstance* dffEn = cs2->AddComponent(*lib->Find("input"), Point(40, 660));
+        ComponentInstance* dfe = cs2->AddComponent(*lib->Find("dffe"), Point(620, 140));
+
+        // 未接线的输出引脚读不到驱动值（ReadPin 语义是「网络上的值」），
+        // 所以计数器 / 触发器的 Q、QN 都接到 output 端口上再读。
+        ComponentInstance* cntOut = cs2->AddComponent(*lib->Find("output"), Point(620, 300));
+        cntOut->width = 4;
+        cntOut->Rebuild(*lib->Find("output"));
+        ComponentInstance* dfeOut = cs2->AddComponent(*lib->Find("output"), Point(880, 140));
+        ComponentInstance* dfeQnOut = cs2->AddComponent(*lib->Find("output"), Point(880, 240));
+
+        // counter 引脚：0 = CLK、1 = RST、2 = EN、3 = Q
+        link(clk, 0, cnt, 0);
+        link(pinRst, 0, cnt, 1);
+        link(pinEn, 0, cnt, 2);
+        link(cnt, 3, cntOut, 0);
+
+        // dffe 引脚：0 = D、1 = CLK、2 = EN、3 = Q、4 = QN
+        link(dataIn, 0, dfe, 0);
+        link(clk, 0, dfe, 1);
+        link(dffEn, 0, dfe, 2);
+        link(dfe, 3, dfeOut, 0);
+        link(dfe, 4, dfeQnOut, 0);
+
+        sim::SimEngine cEng;
+        cEng.Attach(cs2);
+        cEng.SetForced(pinRst->id, LogicVector(1, LogicSignal::Zero));
+        cEng.SetForced(pinEn->id, LogicVector(1, LogicSignal::One));
+        cEng.SetForced(dataIn->id, LogicVector(1, LogicSignal::One));
+        cEng.SetForced(dffEn->id, LogicVector(1, LogicSignal::Zero));
+
+        r.Check(cEng.PinValue(cntOut->id, 0).ToUnsigned() == 0, "计数器上电为 0");
+
+        cEng.Tick();
+        r.Check(cEng.PinValue(cntOut->id, 0).ToUnsigned() == 1, "第 1 拍计数器 = 1");
+        cEng.Tick();
+        cEng.Tick();
+        r.Check(cEng.PinValue(cntOut->id, 0).ToUnsigned() == 3, "第 3 拍计数器 = 3");
+
+        // 使能关：一拍之内保持
+        cEng.SetForced(dffEn->id, LogicVector(1, LogicSignal::Zero));
+        cEng.Tick();
+        r.Check(cEng.PinValue(dfeOut->id, 0).ToUnsigned() == 0, "DFFE 使能为 0 时不锁存（保持 0）");
+
+        // 使能开：上升沿锁存 1
+        cEng.SetForced(dffEn->id, LogicVector(1, LogicSignal::One));
+        cEng.Tick();
+        r.Check(cEng.PinValue(dfeOut->id, 0).ToUnsigned() == 1, "DFFE 使能为 1 时锁存 D = 1");
+        r.Check(cEng.PinValue(dfeQnOut->id, 0).ToUnsigned() == 0, "QN 是 Q 的反相");
+
+        // 同步复位：RST = 1 的上升沿把计数器清零
+        cEng.SetForced(pinRst->id, LogicVector(1, LogicSignal::One));
+        cEng.Tick();
+        r.Check(cEng.PinValue(cntOut->id, 0).ToUnsigned() == 0, "RST = 1 时计数器清零");
+        r.Check(cEng.PinValue(dfeOut->id, 0).ToUnsigned() == 1, "复位计数器不影响触发器");
+
+        // 计数满 / 溢出：4 位计数 16 拍回到 0
+        cEng.SetForced(pinRst->id, LogicVector(1, LogicSignal::Zero));
+        for (int i = 0; i < 16; ++i) cEng.Tick();
+        r.Check(cEng.PinValue(cntOut->id, 0).ToUnsigned() == 0, "4 位计数器 16 拍溢出回到 0");
+    }
+
+    // ---------------------------------------------------------------- 开关 / 寄存器
+    r.Section("仿真：拨动开关与寄存器");
+    {
+        auto swProj = Project::CreateNew(lib.get());
+        CircuitSheet* ws = swProj->Top();
+
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            ws->AddWire(ea, eb);
+        };
+
+        ComponentInstance* sw = ws->AddComponent(*lib->Find("switch"), Point(80, 100));
+        ComponentInstance* swOut = ws->AddComponent(*lib->Find("output"), Point(440, 110));
+        link(sw, 0, swOut, 0);
+
+        sim::SimEngine sEng;
+        sEng.Attach(ws);
+        sEng.Evaluate();
+        r.Check(sEng.PinSignal(swOut->id, 0) == LogicSignal::Zero, "开关上电为 0");
+        r.Check(sEng.IsToggleable(sw->id), "开关可以像输入端口一样被点击");
+
+        sEng.TogglePin(sw->id);
+        r.Check(sEng.PinSignal(swOut->id, 0) == LogicSignal::One, "点击后开关保持高电平");
+        sEng.Tick();
+        r.Check(sEng.PinSignal(swOut->id, 0) == LogicSignal::One, "走一拍后开关状态保持（不是瞬时按钮）");
+        sEng.Reset();
+        r.Check(sEng.PinSignal(swOut->id, 0) == LogicSignal::Zero, "复位后开关回到 0");
+    }
+
+    {
+        auto regProj = Project::CreateNew(lib.get());
+        CircuitSheet* rs = regProj->Top();
+
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            rs->AddWire(ea, eb);
+        };
+
+        ComponentInstance* clk = rs->AddComponent(*lib->Find("clock"), Point(40, 120));
+        ComponentInstance* dIn = rs->AddComponent(*lib->Find("input"), Point(40, 300));
+        ComponentInstance* rIn = rs->AddComponent(*lib->Find("input"), Point(40, 420));
+        ComponentInstance* reg = rs->AddComponent(*lib->Find("register"), Point(320, 120));
+        ComponentInstance* qOut = rs->AddComponent(*lib->Find("output"), Point(640, 130));
+
+        // register 引脚：0 = D、1 = CLK、2 = RST、3 = Q
+        link(dIn, 0, reg, 0);
+        link(clk, 0, reg, 1);
+        link(rIn, 0, reg, 2);
+        link(reg, 3, qOut, 0);
+
+        sim::SimEngine regEng;
+        regEng.Attach(rs);
+        regEng.SetForced(rIn->id, LogicVector(1, LogicSignal::Zero));
+        regEng.SetForced(dIn->id, LogicVector(1, LogicSignal::One));
+
+        regEng.Tick();
+        r.Check(regEng.PinSignal(qOut->id, 0) == LogicSignal::One, "寄存器：D = 1 的上升沿锁存 1");
+
+        regEng.SetForced(dIn->id, LogicVector(1, LogicSignal::Zero));
+        regEng.Tick();
+        r.Check(regEng.PinSignal(qOut->id, 0) == LogicSignal::Zero, "寄存器：D = 0 的上升沿锁存 0");
+
+        regEng.SetForced(dIn->id, LogicVector(1, LogicSignal::One));
+        regEng.Tick();
+        r.Check(regEng.PinSignal(qOut->id, 0) == LogicSignal::One, "寄存器：重新锁存 1");
+
+        regEng.SetForced(rIn->id, LogicVector(1, LogicSignal::One));
+        regEng.Tick();
+        r.Check(regEng.PinSignal(qOut->id, 0) == LogicSignal::Zero, "寄存器：RST = 1 的时钟沿同步清零");
+    }
+
+    // ---------------------------------------------------------------- 组合件
+    r.Section("仿真：组合件（四选一 / 译码 / 比较 / 加减）");
+    {
+        const auto evalPins = [](ComponentInstance& inst, const std::vector<LogicVector>& inVals,
+                                 std::vector<LogicVector>* outVals) -> sim::CompEval
+        {
+            const sim::CompEval e = sim::MakeCompEval(inst);
+            outVals->assign(inst.pins.size(), LogicVector(1));
+            for (size_t i = 0; i < inst.pins.size(); ++i)
+                (*outVals)[i] = LogicVector(inst.pins[i].width);
+            sim::EvalComponent(inst, e, inVals, *outVals, nullptr);
+            return e;
+        };
+
+        // 四选一：S1S0 = 01 选 A1
+        {
+            ComponentInstance mux;
+            mux.width = 4;
+            mux.Rebuild(*lib->Find("mux4"));
+
+            std::vector<LogicVector> in(mux.pins.size(), LogicVector(1, LogicSignal::Zero));
+            in[0] = LogicVector::FromInt(1, 4);
+            in[1] = LogicVector::FromInt(2, 4);
+            in[2] = LogicVector::FromInt(3, 4);
+            in[3] = LogicVector::FromInt(4, 4);
+            in[4] = LogicVector(1, LogicSignal::One);
+            in[5] = LogicVector(1, LogicSignal::Zero);
+
+            std::vector<LogicVector> out;
+            const sim::CompEval e = evalPins(mux, in, &out);
+            r.Check(out[e.driverPins[0]].ToUnsigned() == 2, "MUX4：S1S0 = 01 选中 A1 = 2");
+
+            in[4] = LogicVector(1, LogicSignal::X);
+            evalPins(mux, in, &out);
+            r.Check(out[e.driverPins[0]].Bit(0) == LogicSignal::X,
+                    "MUX4：选择端不定且四路不同 → X");
+        }
+
+        // 2→4 译码器
+        {
+            ComponentInstance dec;
+            dec.Rebuild(*lib->Find("decoder"));
+
+            std::vector<LogicVector> in(dec.pins.size(), LogicVector(1, LogicSignal::Zero));
+            in[2] = LogicVector(1, LogicSignal::One);  // EN = 1
+            std::vector<LogicVector> out;
+            const sim::CompEval e = evalPins(dec, in, &out);
+
+            r.Check(out[3].Bit(0) == LogicSignal::One, "译码器：A1A0 = 00 → Y0 = 1");
+            r.Check(out[4].Bit(0) == LogicSignal::Zero, "译码器：Y1 = 0");
+
+            in[0] = LogicVector(1, LogicSignal::One);  // A0 = 1
+            evalPins(dec, in, &out);
+            r.Check(out[4].Bit(0) == LogicSignal::One && out[3].Bit(0) == LogicSignal::Zero,
+                    "译码器：A1A0 = 01 → Y1 = 1");
+
+            in[2] = LogicVector(1, LogicSignal::Zero);
+            evalPins(dec, in, &out);
+            r.Check(out[3].Bit(0) == LogicSignal::Zero && out[4].Bit(0) == LogicSignal::Zero,
+                    "译码器：EN = 0 全部输出 0");
+        }
+
+        // 比较器
+        {
+            ComponentInstance cmp;
+            cmp.width = 4;
+            cmp.Rebuild(*lib->Find("comparator"));
+
+            std::vector<LogicVector> in(cmp.pins.size(), LogicVector(4, LogicSignal::Zero));
+            in[0] = LogicVector::FromInt(5, 4);
+            in[1] = LogicVector::FromInt(3, 4);
+
+            std::vector<LogicVector> out;
+            const sim::CompEval e = evalPins(cmp, in, &out);
+            r.Check(out[e.driverPins[0]].Bit(0) == LogicSignal::One, "比较器：5 > 3 → GT = 1");
+            r.Check(out[e.driverPins[1]].Bit(0) == LogicSignal::Zero, "比较器：5 ≠ 3 → EQ = 0");
+            r.Check(out[e.driverPins[2]].Bit(0) == LogicSignal::Zero, "比较器：5 < 3 → LT = 0");
+
+            in[1] = LogicVector::FromInt(5, 4);
+            evalPins(cmp, in, &out);
+            r.Check(out[e.driverPins[1]].Bit(0) == LogicSignal::One, "比较器：5 = 5 → EQ = 1");
+        }
+
+        // 加减法器
+        {
+            ComponentInstance alu;
+            alu.width = 4;
+            alu.Rebuild(*lib->Find("addsub"));
+
+            std::vector<LogicVector> in(alu.pins.size(), LogicVector(1, LogicSignal::Zero));
+            std::vector<LogicVector> out;
+            const sim::CompEval e = evalPins(alu, in, &out);
+
+            in[0] = LogicVector::FromInt(9, 4);
+            in[1] = LogicVector::FromInt(3, 4);
+            in[2] = LogicVector(1, LogicSignal::Zero);
+            evalPins(alu, in, &out);
+            r.Check(out[e.driverPins[0]].ToUnsigned() == 12, "加：9 + 3 = 12");
+            r.Check(out[e.driverPins[1]].Bit(0) == LogicSignal::Zero, "加：9 + 3 无进位");
+
+            in[2] = LogicVector(1, LogicSignal::One);
+            evalPins(alu, in, &out);
+            r.Check(out[e.driverPins[0]].ToUnsigned() == 6, "减：9 − 3 = 6");
+
+            in[0] = LogicVector::FromInt(15, 4);
+            in[1] = LogicVector::FromInt(1, 4);
+            in[2] = LogicVector(1, LogicSignal::Zero);
+            evalPins(alu, in, &out);
+            r.Check(out[e.driverPins[0]].ToUnsigned() == 0 &&
+                        out[e.driverPins[1]].Bit(0) == LogicSignal::One,
+                    "加：15 + 1 = 0，进位 1");
+        }
+    }
+
+    // ---------------------------------------------------------------- S3 真值表
+    r.Section("仿真：S3 真值表");
+    {
+        auto ttProj = Project::CreateNew(lib.get());
+        CircuitSheet* ts = ttProj->Top();
+
+        const auto link = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            ts->AddWire(ea, eb);
+        };
+
+        ComponentInstance* inA = ts->AddComponent(*lib->Find("input"), Point(40, 80));
+        ComponentInstance* inB = ts->AddComponent(*lib->Find("input"), Point(40, 220));
+        ComponentInstance* xorG = ts->AddComponent(*lib->Find("xor"), Point(320, 80));
+        ComponentInstance* andG = ts->AddComponent(*lib->Find("and"), Point(320, 240));
+        ComponentInstance* outS = ts->AddComponent(*lib->Find("output"), Point(640, 90));
+        ComponentInstance* outC = ts->AddComponent(*lib->Find("output"), Point(640, 250));
+
+        link(inA, 0, xorG, 0);
+        link(inB, 0, xorG, 1);
+        link(inA, 0, andG, 0);
+        link(inB, 0, andG, 1);
+        link(xorG, 2, outS, 0);
+        link(andG, 2, outC, 0);
+
+        // 当前图纸的仿真状态在生成前后必须原样不动（独立副本求值）
+        sim::SimEngine liveEng;
+        liveEng.Attach(ts);
+        liveEng.Evaluate();
+        liveEng.SetForced(inA->id, LogicVector(1, LogicSignal::One));
+        const int tickBefore = liveEng.TickCount();
+        const wxString statusBefore = liveEng.StatusText();
+        const bool forcedBefore = liveEng.ForcedValue(inA->id, nullptr);
+
+        const Json sheetBefore = ts->ToJson();
+        const sim::TruthTableResult tt = sim::TruthTable::Build(*ts);
+
+        r.Check(tt.ok, "半加器真值表生成成功：" + sim::TruthTable::Summary(tt));
+        r.Check(tt.RowCount() == 4, wxString::Format("行数 = %d（期望 4）", tt.RowCount()));
+        r.Check(tt.inputs.size() == 2 && tt.outputs.size() == 2, "2 个输入列 / 2 个输出列");
+
+        // 行序：mask 从 0 递增，第一个输入是最低位
+        bool halfOk = true;
+        for (int m = 0; m < 4 && halfOk; ++m)
+        {
+            const int a = m & 1;
+            const int b = (m >> 1) & 1;
+            const auto& row = tt.rows[static_cast<size_t>(m)];
+            halfOk = row.inputs.size() == 2 && row.outputs.size() == 2 &&
+                     row.inputs[0].ToUnsigned() == static_cast<unsigned long long>(a) &&
+                     row.inputs[1].ToUnsigned() == static_cast<unsigned long long>(b) &&
+                     row.outputs[0].ToUnsigned() == static_cast<unsigned long long>(a ^ b) &&
+                     row.outputs[1].ToUnsigned() == static_cast<unsigned long long>(a & b);
+        }
+        r.Check(halfOk, "半加器 4 行逐行正确（S = A ^ B、C = A & B）");
+
+        const wxString csv = sim::TruthTable::ToCsv(tt);
+        r.Check(csv.Contains("input"), "CSV 表头含输入列名");
+        r.Check(csv.Contains("output"), "CSV 表头含输出列名");
+
+        r.Check(ts->ToJson() == sheetBefore, "生成真值表不修改图纸数据");
+        r.Check(liveEng.TickCount() == tickBefore && liveEng.StatusText() == statusBefore &&
+                    liveEng.ForcedValue(inA->id, nullptr) == forcedBefore,
+                "真值表使用独立副本：当前引擎的 tick / 强制电平 / 状态文案都没变");
+
+        // 没有输入端口时明确拒绝
+        auto noInProj = Project::CreateNew(lib.get());
+        noInProj->Top()->AddComponent(*lib->Find("output"), Point(100, 100));
+        const sim::TruthTableResult noIn = sim::TruthTable::Build(*noInProj->Top());
+        r.Check(!noIn.ok && !noIn.error.IsEmpty(), "没有输入端口时拒绝并给出原因");
+
+        // 超过 12 位上限时拒绝
+        auto wideProj = Project::CreateNew(lib.get());
+        for (int i = 0; i < 4; ++i)
+        {
+            ComponentInstance* p = wideProj->Top()->AddComponent(*lib->Find("input"), Point(40, 40 + i * 90));
+            p->width = 4;
+            p->Rebuild(*lib->Find("input"));
+        }
+        wideProj->Top()->AddComponent(*lib->Find("output"), Point(600, 120));
+        const sim::TruthTableResult tooWide = sim::TruthTable::Build(*wideProj->Top());
+        r.Check(!tooWide.ok && tooWide.error.Contains("上限"), "输入 16 位超过 12 位上限 → 拒绝");
+
+        // 全加器 8 行：SUM = A ^ B ^ CIN，COUT = 多数
+        auto faProj = Project::CreateNew(lib.get());
+        CircuitSheet* fs = faProj->Top();
+
+        const auto flink = [&](ComponentInstance* a, int ai, ComponentInstance* b, int bi)
+        {
+            WireEndpoint ea;
+            ea.compId = a->id;
+            ea.pinIndex = ai;
+            ea.pos = a->PinPos(ai);
+
+            WireEndpoint eb;
+            eb.compId = b->id;
+            eb.pinIndex = bi;
+            eb.pos = b->PinPos(bi);
+
+            fs->AddWire(ea, eb);
+        };
+
+        ComponentInstance* fa = fs->AddComponent(*lib->Find("input"), Point(40, 60));
+        ComponentInstance* fb = fs->AddComponent(*lib->Find("input"), Point(40, 200));
+        ComponentInstance* fc = fs->AddComponent(*lib->Find("input"), Point(40, 340));
+        ComponentInstance* x1 = fs->AddComponent(*lib->Find("xor"), Point(260, 60));
+        ComponentInstance* x2 = fs->AddComponent(*lib->Find("xor"), Point(520, 60));
+        ComponentInstance* a1 = fs->AddComponent(*lib->Find("and"), Point(260, 220));
+        ComponentInstance* a2 = fs->AddComponent(*lib->Find("and"), Point(260, 360));
+        ComponentInstance* a3 = fs->AddComponent(*lib->Find("and"), Point(260, 500));
+        ComponentInstance* co = fs->AddComponent(*lib->Find("or3"), Point(560, 320));
+        ComponentInstance* fsOut = fs->AddComponent(*lib->Find("output"), Point(820, 90));
+        ComponentInstance* fcOut = fs->AddComponent(*lib->Find("output"), Point(820, 350));
+
+        // xor / and 引脚：0 = A、1 = B、2 = Y；or3：0..2 = A/B/C、3 = Y
+        flink(fa, 0, x1, 0);
+        flink(fb, 0, x1, 1);
+        flink(x1, 2, x2, 0);
+        flink(fc, 0, x2, 1);
+        flink(x2, 2, fsOut, 0);
+
+        flink(fa, 0, a1, 0);
+        flink(fb, 0, a1, 1);
+        flink(fb, 0, a2, 0);
+        flink(fc, 0, a2, 1);
+        flink(fa, 0, a3, 0);
+        flink(fc, 0, a3, 1);
+        flink(a1, 2, co, 0);
+        flink(a2, 2, co, 1);
+        flink(a3, 2, co, 2);
+        flink(co, 3, fcOut, 0);
+
+        const sim::TruthTableResult faTable = sim::TruthTable::Build(*fs);
+        r.Check(faTable.ok && faTable.RowCount() == 8,
+                "全加器真值表 8 行：" + sim::TruthTable::Summary(faTable));
+
+        bool faOk = faTable.ok && faTable.rows.size() == 8;
+        for (int m = 0; m < 8 && faOk; ++m)
+        {
+            const int a = m & 1;
+            const int b = (m >> 1) & 1;
+            const int cin = (m >> 2) & 1;
+            const int sum = a ^ b ^ cin;
+            const int carry = (a & b) | (b & cin) | (a & cin);
+            const auto& row = faTable.rows[static_cast<size_t>(m)];
+            faOk = row.outputs.size() == 2 &&
+                   row.outputs[0].ToUnsigned() == static_cast<unsigned long long>(sum) &&
+                   row.outputs[1].ToUnsigned() == static_cast<unsigned long long>(carry);
+        }
+        r.Check(faOk, "全加器 8 行逐行正确（SUM / COUT）");
     }
 
     // ---------------------------------------------------------------- 多位总线

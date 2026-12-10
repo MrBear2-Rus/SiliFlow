@@ -1,0 +1,335 @@
+{
+  "format": "siliFlow-project",
+  "lastVerilogSync": 0,
+  "name": "4位计数器",
+  "sheets": [
+    {
+      "annotations": [],
+      "components": [
+        {
+          "id": 1,
+          "label": "clock1",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "clock",
+          "value": "",
+          "width": 1,
+          "x": 60,
+          "y": 120
+        },
+        {
+          "id": 2,
+          "label": "const11",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "const1",
+          "value": "",
+          "width": 1,
+          "x": 60,
+          "y": 300
+        },
+        {
+          "id": 3,
+          "label": "RST",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "input",
+          "value": "",
+          "width": 1,
+          "x": 60,
+          "y": 420
+        },
+        {
+          "id": 4,
+          "label": "CNT1",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "counter",
+          "value": "",
+          "width": 4,
+          "x": 300,
+          "y": 100
+        },
+        {
+          "id": 5,
+          "label": "SEG1",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "7seg",
+          "value": "",
+          "width": 1,
+          "x": 620,
+          "y": 60
+        },
+        {
+          "id": 6,
+          "label": "HEX1",
+          "mirrored": false,
+          "rotation": 0,
+          "type": "hex",
+          "value": "",
+          "width": 1,
+          "x": 620,
+          "y": 300
+        }
+      ],
+      "name": "main",
+      "nextCompId": 7,
+      "nextWireId": 6,
+      "wires": [
+        {
+          "id": 1,
+          "left": {
+            "comp": 1,
+            "pin": 0,
+            "pos": {
+              "x": 120,
+              "y": 140
+            }
+          },
+          "points": [
+            {
+              "pos": {
+                "x": 120,
+                "y": 140
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 210,
+                "y": 140
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 210,
+                "y": 177
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 300,
+                "y": 177
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "comp": 4,
+            "pin": 0,
+            "pos": {
+              "x": 300,
+              "y": 177
+            }
+          },
+          "signal": "Z"
+        },
+        {
+          "id": 2,
+          "left": {
+            "comp": 3,
+            "pin": 0,
+            "pos": {
+              "x": 100,
+              "y": 435
+            }
+          },
+          "points": [
+            {
+              "pos": {
+                "x": 100,
+                "y": 435
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 200,
+                "y": 435
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 200,
+                "y": 150
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 300,
+                "y": 150
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "comp": 4,
+            "pin": 1,
+            "pos": {
+              "x": 300,
+              "y": 150
+            }
+          },
+          "signal": "Z"
+        },
+        {
+          "id": 3,
+          "left": {
+            "comp": 2,
+            "pin": 0,
+            "pos": {
+              "x": 100,
+              "y": 312
+            }
+          },
+          "points": [
+            {
+              "pos": {
+                "x": 100,
+                "y": 312
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 200,
+                "y": 312
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 200,
+                "y": 162
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 300,
+                "y": 162
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "comp": 4,
+            "pin": 2,
+            "pos": {
+              "x": 300,
+              "y": 162
+            }
+          },
+          "signal": "Z"
+        },
+        {
+          "id": 4,
+          "left": {
+            "comp": 4,
+            "pin": 3,
+            "pos": {
+              "x": 380,
+              "y": 130
+            }
+          },
+          "points": [
+            {
+              "pos": {
+                "x": 380,
+                "y": 130
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 515,
+                "y": 130
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 515,
+                "y": 156
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 650,
+                "y": 156
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "comp": 5,
+            "pin": 0,
+            "pos": {
+              "x": 650,
+              "y": 156
+            }
+          },
+          "signal": "Z"
+        },
+        {
+          "id": 5,
+          "left": {
+            "comp": 4,
+            "pin": 3,
+            "pos": {
+              "x": 380,
+              "y": 130
+            }
+          },
+          "points": [
+            {
+              "pos": {
+                "x": 380,
+                "y": 130
+              },
+              "type": 0
+            },
+            {
+              "pos": {
+                "x": 500,
+                "y": 130
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 500,
+                "y": 324
+              },
+              "type": 2
+            },
+            {
+              "pos": {
+                "x": 620,
+                "y": 324
+              },
+              "type": 0
+            }
+          ],
+          "right": {
+            "comp": 6,
+            "pin": 0,
+            "pos": {
+              "x": 620,
+              "y": 324
+            }
+          },
+          "signal": "Z"
+        }
+      ]
+    }
+  ],
+  "top": "main",
+  "version": 2
+}
