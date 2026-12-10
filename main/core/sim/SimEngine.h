@@ -75,6 +75,11 @@ public:
     void ClearForced(int compId);
     bool ForcedValue(int compId, LogicVector* out) const;
 
+    /// 批量场景用的强制值写入：只改表，不立刻求值。
+    /// 真值表每行要一次改掉全部输入，逐次求值会重复做无用功；
+    /// 调用方在写完一组之后自己调 Evaluate()。
+    bool SetForcedQuiet(int compId, const LogicVector& v);
+
     // -------------------------------------------------------------------------
     //  推进
     // -------------------------------------------------------------------------

@@ -76,6 +76,9 @@
     <ClCompile Include="core\sim\SimEngine.cpp">
       <Filter>core.sim</Filter>
     </ClCompile>
+    <ClCompile Include="core\sim\TruthTable.cpp">
+      <Filter>core.sim</Filter>
+    </ClCompile>
     <ClCompile Include="canvas\ToolStateMachine.cpp">
       <Filter>canvas</Filter>
     </ClCompile>
@@ -184,6 +187,9 @@
       <Filter>core.sim</Filter>
     </ClInclude>
     <ClInclude Include="core\sim\SimEngine.h">
+      <Filter>core.sim</Filter>
+    </ClInclude>
+    <ClInclude Include="core\sim\TruthTable.h">
       <Filter>core.sim</Filter>
     </ClInclude>
     <ClInclude Include="core\Services.h">

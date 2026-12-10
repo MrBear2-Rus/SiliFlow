@@ -40,6 +40,7 @@
     <ClCompile Include="core\sim\SimTypes.cpp" />
     <ClCompile Include="core\sim\GateEval.cpp" />
     <ClCompile Include="core\sim\SimEngine.cpp" />
+    <ClCompile Include="core\sim\TruthTable.cpp" />
     <!-- L3 canvas -->
     <ClCompile Include="canvas\ToolStateMachine.cpp" />
     <ClCompile Include="canvas\CanvasRenderer.cpp" />
@@ -85,6 +86,7 @@
     <ClInclude Include="core\sim\SimTypes.h" />
     <ClInclude Include="core\sim\GateEval.h" />
     <ClInclude Include="core\sim\SimEngine.h" />
+    <ClInclude Include="core\sim\TruthTable.h" />
     <ClInclude Include="core\Services.h" />
     <!-- L3 canvas -->
     <ClInclude Include="canvas\ToolStateMachine.h" />

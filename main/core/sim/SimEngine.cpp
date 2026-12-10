@@ -136,6 +136,17 @@ bool SimEngine::SetForced(int compId, const LogicVector& v)
     return true;
 }
 
+bool SimEngine::SetForcedQuiet(int compId, const LogicVector& v)
+{
+    EnsureBuilt();
+
+    const CompState* cs = CompOf(compId);
+    if (cs == nullptr || !cs->eval.isSource) return false;
+
+    m_forced[compId] = v;
+    return true;
+}
+
 void SimEngine::ClearForced(int compId)
 {
     m_forced.erase(compId);
