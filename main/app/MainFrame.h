@@ -35,6 +35,7 @@
 #endif
 
 class wxCloseEvent;
+class wxDialog;
 class wxCommandEvent;
 class wxTimerEvent;
 class wxUpdateUIEvent;
@@ -49,6 +50,7 @@ class PropertyPanel;
 class ToolboxPanel;
 class TreePanel;
 class WavePanel;
+class TruthTablePanel;
 class CircuitSheet;
 
 // Apple 风格自定义外壳（定义见 MainFrame.cpp）
@@ -192,6 +194,10 @@ private:
     WavePanel* m_wave = nullptr;
     ConsolePanel* m_console = nullptr;
     wxPanel* m_bottomHost = nullptr;
+
+    // 真值表（S3）：第一次点「仿真 → 真值表」时惰性创建，复用一个对话框。
+    wxDialog* m_truthDialog = nullptr;
+    TruthTablePanel* m_truthPanel = nullptr;
 
     // ---- Apple 自定义外壳 ----
     AppTitleBar* m_titleBar = nullptr;

@@ -53,6 +53,7 @@
     <ClCompile Include="panels\PropertyPanel.cpp" />
     <ClCompile Include="panels\TreePanel.cpp" />
     <ClCompile Include="panels\WavePanel.cpp" />
+    <ClCompile Include="panels\TruthTablePanel.cpp" />
     <!-- L2.5 共享视觉组件 -->
     <ClCompile Include="ui\UiKit.cpp" />
     <!-- L4 app -->
@@ -100,6 +101,7 @@
     <ClInclude Include="panels\PropertyPanel.h" />
     <ClInclude Include="panels\TreePanel.h" />
     <ClInclude Include="panels\WavePanel.h" />
+    <ClInclude Include="panels\TruthTablePanel.h" />
     <!-- L2.5 共享视觉组件 -->
     <ClInclude Include="ui\UiKit.h" />
     <!-- L4 app -->

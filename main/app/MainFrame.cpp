@@ -11,6 +11,7 @@
 #include "panels/PropertyPanel.h"
 #include "panels/ToolboxPanel.h"
 #include "panels/TreePanel.h"
+#include "panels/TruthTablePanel.h"
 #include "panels/WavePanel.h"
 #include "ui/UiKit.h"
 
@@ -20,6 +21,7 @@
 #include <wx/cursor.h>
 #include <wx/dataobj.h>
 #include <wx/dcbuffer.h>
+#include <wx/dialog.h>
 #include <wx/dcclient.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -1326,10 +1328,28 @@ void MainFrame::OnSimFreq(wxCommandEvent& event)
 
 void MainFrame::OnSimTruthTable(wxCommandEvent& WXUNUSED(event))
 {
-    wxMessageBox("真值表面板属于 S3 里程碑，还没实现。\n\n"
-                 "届时流程是：先在图纸上放好 input / output 引脚，"
-                 "点这里穷举 2ⁿ 组合，出表后可以导出 CSV。",
-                 "SiliFlow", wxOK | wxICON_INFORMATION, this);
+    if (ActiveSheet() == nullptr)
+    {
+        m_ctx.Log("没有活动图纸，无法生成真值表。");
+        return;
+    }
+
+    // 惰性创建：第一次打开才建对话框，之后复用同一个面板（列宽、滚动位置都还在）。
+    if (m_truthDialog == nullptr)
+    {
+        m_truthDialog = new wxDialog(this, wxID_ANY, "真值表", wxDefaultPosition,
+                                     FromDIP(wxSize(760, 560)), wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+        m_truthDialog->SetMinSize(FromDIP(wxSize(560, 360)));
+
+        m_truthPanel = new TruthTablePanel(m_truthDialog, &m_ctx);
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(m_truthPanel, 1, wxEXPAND);
+        m_truthDialog->SetSizer(sizer);
+        m_truthDialog->Layout();
+    }
+
+    m_truthPanel->Generate();
+    m_truthDialog->ShowModal();
 }
 
 void MainFrame::OnSimTimer(wxTimerEvent& WXUNUSED(event))
