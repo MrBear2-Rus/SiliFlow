@@ -127,11 +127,22 @@ wxString EvalKindName(EvalKind k)
     case EvalKind::Constant:   return "常量";
     case EvalKind::InputPort:  return "输入端口";
     case EvalKind::Clock:      return "时钟源";
+    case EvalKind::Switch:     return "拨动开关";
     case EvalKind::Tunnel:     return "隧道";
     case EvalKind::Splitter:   return "位分离器";
     case EvalKind::Mux:        return "多路器";
+    case EvalKind::Mux4:       return "四选一";
     case EvalKind::FullAdder:  return "全加器";
+    case EvalKind::Decoder:    return "译码器";
+    case EvalKind::Comparator: return "比较器";
+    case EvalKind::AddSub:     return "加减法器";
     case EvalKind::Dff:        return "D 触发器";
+    case EvalKind::Dffe:       return "带使能 D 触发器";
+    case EvalKind::Register:   return "寄存器";
+    case EvalKind::Counter:    return "计数器";
+    case EvalKind::Probe:      return "探针";
+    case EvalKind::SevenSeg:   return "七段数码管";
+    case EvalKind::HexDisplay: return "十六进制显示";
     default:                   return "不参与";
     }
 }

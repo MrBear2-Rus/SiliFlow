@@ -37,6 +37,7 @@ struct CompState
     CompEval eval;                       ///< 静态求值信息（建图时算一次）
     std::vector<int> pinNet;             ///< pins 下标 → 网络下标；-1 表示该引脚悬空
     std::vector<LogicVector> outPins;    ///< pins 下标 → 该引脚当前驱动值（只有 Driver 位有效）
+    SeqState seq;                        ///< 时序元件状态（只有 Dff/Dffe/Register/Counter 用）
 };
 
 class SimEngine
@@ -53,18 +54,21 @@ public:
     // -------------------------------------------------------------------------
 
     void Attach(CircuitSheet* sheet);  ///< 切到另一张图纸（清空全部运行时状态与强制电平）
-    void MarkDirty();                  ///< 图纸被编辑过，下次访问时重建
-    void Reset();                      ///< 清空强制电平 + 复位计数，并立刻重算
+    void MarkDirty();                  ///< 图纸被编辑过，下次访问时重建（时序状态随之清零）
+    void Reset();                      ///< 清空强制电平 + 时序状态 + tick 计数，并立刻重算
 
     bool IsAttached() const { return m_sheet != nullptr; }
     bool IsRunning() const { return m_running; }
     void SetRunning(bool on) { m_running = on; }
 
+    /// 当前节拍电平：Tick() 内部先置高再置低，平时停在低电平。
+    LogicSignal ClockLevel() const { return m_clockLevel ? LogicSignal::One : LogicSignal::Zero; }
+
     // -------------------------------------------------------------------------
     //  交互
     // -------------------------------------------------------------------------
 
-    bool TogglePin(int compId);           ///< 翻转一个输入端口的电平（0 ↔ 1）
+    bool TogglePin(int compId);           ///< 翻转一个输入端口 / 拨动开关的电平（0 ↔ 1）
     bool IsToggleable(int compId) const;  ///< 这个元件能不能被鼠标翻转
 
     bool SetForced(int compId, const LogicVector& v);
@@ -76,7 +80,8 @@ public:
     // -------------------------------------------------------------------------
 
     void Evaluate();  ///< 组合求值到不动点
-    void Tick();      ///< 走一拍（S2 才真正推动时序元件）
+    /// 走一拍：时钟置高 → 组合求值 → 时序元件锁存 → 时钟置低 → 再求值。
+    void Tick();
 
     // -------------------------------------------------------------------------
     //  查询（只读，供渲染器 / 面板用；不会触发重建）
@@ -121,6 +126,15 @@ private:
     void DetectLoops() const;
     void ComputeNetWidths() const;
 
+    /// 把所有时序元件的锁存值清零（Rebuild / Reset 时用）。
+    void ResetSequentialStates() const;
+    /// 时钟上升沿：逐个时序元件判定边沿并锁存，全部算完后统一提交。
+    void LatchOnRisingEdge() const;
+    /// 记录每个时序元件看到的时钟电平（在时钟低电平那一步之后调用），供下一拍判边沿。
+    void ObserveClockLevels() const;
+    /// 第 loadIdx 个输入引脚（按 CompEval::loadPins 编号）所在的网络值；取不到返回 1 位 X。
+    LogicVector ReadLoadPin(const CompState& cs, int loadIdx) const;
+
     LogicVector ResolveNet(int net) const;
     int NetOfPin(int compId, int pinIndex) const;
     const CompState* CompOf(int compId) const;
@@ -146,6 +160,10 @@ private:
     bool m_oscillating = false;
     int m_conflicts = 0;
     int m_tick = 0;
+
+    /// 本拍时钟电平。clock 元件由它驱动，Tick() 内部先置高再置低。
+    /// 不写回图纸数据，也绝不进撤销栈。
+    int m_clockLevel = 0;
 
     /// 用户强制的引脚值。与 CompState 分开存，这样重建求值图不会丢用户的设置。
     std::unordered_map<int, LogicVector> m_forced;

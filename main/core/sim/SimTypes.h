@@ -82,12 +82,23 @@ enum class EvalKind
     Gate,        ///< 组合门：按 gate 名折叠输入
     Constant,    ///< 常量驱动：const0 / const1 / ground
     InputPort,   ///< 可翻转的输入端口
-    Clock,       ///< 时钟源
+    Clock,       ///< 时钟源（电平由引擎按 tick 驱动）
+    Switch,      ///< 可保持的拨动开关（和输入端口同属驱动源）
     Tunnel,      ///< 命名隧道（网络别名，建网时已合流，求值时不做事）
     Splitter,    ///< 位分离器（本期 1 位透传）
     Mux,         ///< 二选一
+    Mux4,        ///< 四选一（两位选择端）
     FullAdder,   ///< 一位全加器
-    Dff          ///< D 触发器（时序，S2 才接入状态）
+    Decoder,     ///< 2→4 译码器
+    Comparator,  ///< 无符号比较器
+    AddSub,      ///< 加减法器
+    Dff,         ///< D 触发器（上升沿锁存）
+    Dffe,        ///< 带使能的 D 触发器
+    Register,    ///< 带同步复位的寄存器
+    Counter,     ///< 计数器（上升沿 +1）
+    Probe,       ///< 探针（只显示，不驱动）
+    SevenSeg,    ///< 七段数码管（4 位十六进制输入）
+    HexDisplay   ///< 十六进制显示（4 位输入）
 };
 
 wxString EvalKindName(EvalKind k);

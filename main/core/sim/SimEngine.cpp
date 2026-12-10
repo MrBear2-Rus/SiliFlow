@@ -46,6 +46,7 @@ void SimEngine::Attach(CircuitSheet* sheet)
     m_sheet = sheet;
     m_forced.clear();
     m_tick = 0;
+    m_clockLevel = 0;
     m_oscillating = false;
     m_conflicts = 0;
     m_hasResult = false;
@@ -65,10 +66,12 @@ void SimEngine::Reset()
 {
     m_forced.clear();
     m_tick = 0;
+    m_clockLevel = 0;
     m_oscillating = false;
     m_conflicts = 0;
     MarkDirty();
     EnsureBuilt();
+    ResetSequentialStates();
     Evaluate();
 }
 
@@ -187,6 +190,19 @@ void SimEngine::Build() const
         {
             const int w = (p.width > 0) ? p.width : 1;
             cs.outPins.push_back(LogicVector(w));
+        }
+
+        // 时序元件的锁存值按第一个输出引脚的位宽建（Q / QN 同位宽）。
+        if (IsSequentialKind(cs.eval.kind))
+        {
+            int qw = 1;
+            if (!cs.eval.driverPins.empty())
+            {
+                const int pi = cs.eval.driverPins[0];
+                if (pi >= 0 && pi < static_cast<int>(cs.outPins.size())) qw = cs.outPins[pi].Width();
+            }
+            cs.seq.q = LogicVector(qw, LogicSignal::Zero);
+            cs.seq.lastClk = LogicSignal::Zero;
         }
 
         m_comps[c->id] = std::move(cs);
@@ -335,7 +351,7 @@ void SimEngine::DetectLoops() const
 
     for (const auto& kv : m_comps)
     {
-        if (kv.second.eval.kind == EvalKind::Dff) continue;
+        if (IsSequentialKind(kv.second.eval.kind)) continue;
         if (kv.second.eval.driverPins.empty()) continue;
         adj[kv.first];
     }
@@ -349,7 +365,7 @@ void SimEngine::DetectLoops() const
         {
             const CompState* cs = CompOf(r.compId);
             if (cs == nullptr) continue;
-            if (cs->eval.kind == EvalKind::Dff) continue;
+            if (IsSequentialKind(cs->eval.kind)) continue;
             if (r.pinIndex < 0 || r.pinIndex >= static_cast<int>(cs->eval.roles.size())) continue;
 
             const PinRole role = cs->eval.roles[r.pinIndex];
@@ -464,7 +480,7 @@ void SimEngine::Evaluate()
         return;
     }
 
-    // ---- 1. 驱动源先落地（常量 / 输入端口 / 时钟）----
+    // ---- 1. 驱动源先落地（常量 / 输入端口 / 时钟 / 拨动开关）----
     for (auto& kv : m_comps)
     {
         CompState& cs = kv.second;
@@ -478,11 +494,20 @@ void SimEngine::Evaluate()
 
         const auto fit = m_forced.find(kv.first);
         if (fit != m_forced.end())
+        {
             cs.outPins[pi] = fit->second.Resize(w);
+        }
+        else if (cs.eval.kind == EvalKind::Clock)
+        {
+            // 时钟电平由引擎按 tick 驱动：Tick() 内部先置高再置低。
+            cs.outPins[pi] = LogicVector(w, m_clockLevel != 0 ? LogicSignal::One : LogicSignal::Zero);
+        }
         else
+        {
             cs.outPins[pi] = LogicVector(w, SourceFill(*c));
+        }
 
-        // 一个源只有第一个驱动引脚（内置库的端口 / 常量 / 时钟都是单脚）
+        // 一个源只有第一个驱动引脚（内置库的端口 / 常量 / 时钟 / 开关都是单脚）
     }
 
     // ---- 2. 网络初值 ----
@@ -536,7 +561,7 @@ void SimEngine::Evaluate()
         }
 
         std::vector<LogicVector> outPins = cs.outPins;
-        EvalComponent(*c, cs.eval, inPins, outPins);
+        EvalComponent(*c, cs.eval, inPins, outPins, &cs.seq);
 
         for (int pi : cs.eval.driverPins)
         {
@@ -593,14 +618,12 @@ void SimEngine::Evaluate()
     if (m_conflicts > 0) s += wxString::Format(" · %d 个网络驱动冲突（已标 X）", m_conflicts);
     if (m_widthBad > 0) s += wxString::Format(" · %d 个网络位宽不一致（已标 X）", m_widthBad);
 
-    bool hasDff = false;
+    int seqCount = 0;
     for (const auto& kv : m_comps)
-        if (kv.second.eval.kind == EvalKind::Dff)
-        {
-            hasDff = true;
-            break;
-        }
-    if (hasDff) s += " · 含 D 触发器：时序尚未接入，Q 输出 X";
+        if (IsSequentialKind(kv.second.eval.kind)) ++seqCount;
+    if (seqCount > 0)
+        s += wxString::Format(" · %d 个时序元件 · 时钟 %s", seqCount,
+                              m_clockLevel != 0 ? "高" : "低");
 
     m_status = s;
 }
@@ -608,8 +631,123 @@ void SimEngine::Evaluate()
 void SimEngine::Tick()
 {
     EnsureBuilt();
+
+    if (m_sheet == nullptr)
+    {
+        ++m_tick;
+        m_status = "仿真：没有活动图纸";
+        return;
+    }
+
+    // 五步顺序不可换：时钟高 → 组合稳定 → 时序锁存 → 时钟低 → 再组合稳定。
+    // 1. 时钟置高
+    m_clockLevel = 1;
+    Evaluate();
+
+    // 2. 上升沿锁存（同一拍算完再统一提交，移位寄存器一拍只走一级）
+    LatchOnRisingEdge();
+
+    // 3. 时钟置低，再求值一次
+    m_clockLevel = 0;
     ++m_tick;
     Evaluate();
+
+    // 4. 记录低电平，供下一拍判上升沿
+    ObserveClockLevels();
+}
+
+void SimEngine::ResetSequentialStates() const
+{
+    for (auto& kv : m_comps)
+    {
+        CompState& cs = kv.second;
+        if (!IsSequentialKind(cs.eval.kind)) continue;
+
+        const int qw = cs.seq.q.Width() > 0 ? cs.seq.q.Width() : 1;
+        cs.seq.q = LogicVector(qw, LogicSignal::Zero);
+        cs.seq.lastClk = LogicSignal::Zero;
+    }
+}
+
+LogicVector SimEngine::ReadLoadPin(const CompState& cs, int loadIdx) const
+{
+    if (loadIdx < 0 || loadIdx >= static_cast<int>(cs.eval.loadPins.size()))
+        return LogicVector(1, LogicSignal::X);
+
+    const int pi = cs.eval.loadPins[loadIdx];
+    if (pi < 0 || pi >= static_cast<int>(cs.pinNet.size())) return LogicVector(1, LogicSignal::X);
+
+    const int net = cs.pinNet[pi];
+    if (net < 0 || net >= static_cast<int>(m_netValue.size())) return LogicVector(1, LogicSignal::X);
+
+    return m_netValue[net];
+}
+
+void SimEngine::LatchOnRisingEdge() const
+{
+    if (m_sheet == nullptr) return;
+
+    struct Pending
+    {
+        int id = -1;
+        LogicVector q;
+    };
+    std::vector<Pending> pending;
+
+    for (auto& kv : m_comps)
+    {
+        CompState& cs = kv.second;
+        if (!IsSequentialKind(cs.eval.kind)) continue;
+
+        const ComponentInstance* c = m_sheet->FindComponent(kv.first);
+        if (c == nullptr) continue;
+
+        // 时钟引脚：Counter 是第 0 个输入，Dff / Dffe / Register 是第 1 个
+        const int clkLoad = (cs.eval.kind == EvalKind::Counter) ? 0 : 1;
+        const LogicVector clkVec = ReadLoadPin(cs, clkLoad);
+        const LogicSignal clk = clkVec.Width() > 0 ? clkVec.Bit(0) : LogicSignal::X;
+
+        const bool rising = (clk == LogicSignal::One) && (cs.seq.lastClk != LogicSignal::One);
+        cs.seq.lastClk = clk;
+        if (!rising) continue;
+
+        const size_t n = c->pins.size();
+        if (n == 0 || cs.pinNet.size() != n) continue;
+
+        std::vector<LogicVector> inPins(n, LogicVector(1));
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (cs.pinNet[i] < 0) continue;
+            const LogicVector& v = m_netValue[cs.pinNet[i]];
+            inPins[i] = (v.Width() == cs.outPins[i].Width()) ? v : v.Resize(cs.outPins[i].Width());
+        }
+
+        SeqState next = cs.seq;
+        LatchSequential(*c, cs.eval, inPins, &next);
+        pending.push_back(Pending{kv.first, next.q});
+    }
+
+    // 统一提交：所有触发器都看到同一拍的旧值，移位寄存器才不会一拍串两级。
+    for (const Pending& p : pending)
+    {
+        const auto it = m_comps.find(p.id);
+        if (it != m_comps.end()) it->second.seq.q = p.q;
+    }
+}
+
+void SimEngine::ObserveClockLevels() const
+{
+    if (m_sheet == nullptr) return;
+
+    for (auto& kv : m_comps)
+    {
+        CompState& cs = kv.second;
+        if (!IsSequentialKind(cs.eval.kind)) continue;
+
+        const int clkLoad = (cs.eval.kind == EvalKind::Counter) ? 0 : 1;
+        const LogicVector clkVec = ReadLoadPin(cs, clkLoad);
+        cs.seq.lastClk = clkVec.Width() > 0 ? clkVec.Bit(0) : LogicSignal::X;
+    }
 }
 
 void SimEngine::CountConflicts()

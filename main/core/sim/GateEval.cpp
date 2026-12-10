@@ -8,12 +8,34 @@ namespace sim
 // -----------------------------------------------------------------------------
 //  类别判定
 // -----------------------------------------------------------------------------
+bool IsSequentialKind(EvalKind k)
+{
+    switch (k)
+    {
+    case EvalKind::Dff:
+    case EvalKind::Dffe:
+    case EvalKind::Register:
+    case EvalKind::Counter: return true;
+    default:                return false;
+    }
+}
+
 EvalKind KindOf(const ComponentDef& def)
 {
     // 先看 kind —— 它是「结构性」标签，比 gate 更具体
     if (def.kind == "const")    return EvalKind::Constant;
     if (def.kind == "clock")    return EvalKind::Clock;
+    if (def.kind == "switch")   return EvalKind::Switch;
     if (def.kind == "dff")      return EvalKind::Dff;
+    if (def.kind == "dffe")     return EvalKind::Dffe;
+    if (def.kind == "register") return EvalKind::Register;
+    if (def.kind == "counter")  return EvalKind::Counter;
+    if (def.kind == "probe")    return EvalKind::Probe;
+    if (def.kind == "7seg")     return EvalKind::SevenSeg;
+    if (def.kind == "hex")      return EvalKind::HexDisplay;
+    if (def.kind == "decoder")  return EvalKind::Decoder;
+    if (def.kind == "comparator") return EvalKind::Comparator;
+    if (def.kind == "addsub")   return EvalKind::AddSub;
     if (def.kind == "splitter") return EvalKind::Splitter;
     if (def.kind == "tunnel")   return EvalKind::Tunnel;
     if (def.kind == "led")      return EvalKind::None;  // 只显示，不驱动
@@ -26,6 +48,7 @@ EvalKind KindOf(const ComponentDef& def)
 
     // 再看 gate
     if (def.gate == "mux2") return EvalKind::Mux;
+    if (def.gate == "mux4") return EvalKind::Mux4;
     if (def.gate == "add")  return EvalKind::FullAdder;
     if (!def.gate.IsEmpty()) return EvalKind::Gate;
 
@@ -89,26 +112,62 @@ CompEval MakeCompEval(const ComponentInstance& inst)
     }
 
     e.isSource = (e.kind == EvalKind::Constant || e.kind == EvalKind::InputPort ||
-                  e.kind == EvalKind::Clock);
+                  e.kind == EvalKind::Clock || e.kind == EvalKind::Switch);
 
-    // 「没有仿真行为」只针对真正没定义的元件：led 是纯显示、output 端口是纯观察，
-    // 这两个不驱动是设计如此，不该报警。
-    e.unknownBehaviour = (e.kind == EvalKind::None && !e.loadPins.empty() &&
-                          def->kind != "led" && def->kind != "port");
+    // 「没有仿真行为」只针对真正没定义的元件：led / output 端口 / 探针 / 数码管
+    // 都是纯显示，不驱动是设计如此，不该报警。
+    const bool displayOnly = (def->kind == "led" || def->kind == "port" || def->kind == "probe" ||
+                              def->kind == "7seg" || def->kind == "hex");
+    e.unknownBehaviour =
+        (e.kind == EvalKind::None && !e.loadPins.empty() && !displayOnly);
 
     return e;
 }
 
 bool IsToggleable(const CompEval& e)
 {
-    return e.kind == EvalKind::InputPort;
+    return e.kind == EvalKind::InputPort || e.kind == EvalKind::Switch;
 }
 
 // -----------------------------------------------------------------------------
 //  求值
 // -----------------------------------------------------------------------------
+namespace
+{
+
+/// 位宽 w 的掩码（w 最大 32）。
+unsigned long long MaskOfWidth(int w)
+{
+    if (w >= 64) return ~0ULL;
+    return (w <= 0) ? 0ULL : ((1ULL << w) - 1ULL);
+}
+
+/// 无符号加法：结果按 w 位截断，carry 写出最高位进位。
+LogicVector AddWidth(const LogicVector& a, const LogicVector& b, int w, bool subtract, bool* carry)
+{
+    // 只对全确定的输入做整数运算；含 X / Z 的位一律输出 X，
+    // 这样真值表里不会出现「看起来对的假值」。
+    if (!a.AllKnown() || !b.AllKnown())
+    {
+        if (carry != nullptr) *carry = false;
+        return LogicVector(w, LogicSignal::X);
+    }
+
+    const unsigned long long mask = MaskOfWidth(w);
+    const unsigned long long x = a.ToUnsigned() & mask;
+    const unsigned long long y = b.ToUnsigned() & mask;
+    const unsigned long long rhs = subtract ? (((~y) & mask) + 1ULL) : y;
+    const unsigned long long sum = (x + rhs) & mask;
+
+    if (carry != nullptr) *carry = ((x + rhs) >> w) != 0ULL;
+    return LogicVector::FromInt(static_cast<long long>(sum), w);
+}
+
+}  // namespace
+
 void EvalComponent(const ComponentInstance& inst, const CompEval& e,
-                   const std::vector<LogicVector>& inPins, std::vector<LogicVector>& outPins)
+                   const std::vector<LogicVector>& inPins, std::vector<LogicVector>& outPins,
+                   const SeqState* seq)
 {
     (void)inst;
 
@@ -127,6 +186,13 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
             v.SetBit(b, (s == LogicSignal::Z) ? LogicSignal::X : s);
         }
         return v;
+    };
+
+    // 只取最低位，用于使能 / 选择 / 进制控制这类 1 位控制脚。
+    const auto inSignal = [&](int loadIdx) -> LogicSignal
+    {
+        const LogicVector v = in(loadIdx);
+        return v.Width() > 0 ? v.Bit(0) : LogicSignal::X;
     };
 
     // 写第 driverIdx 个输出引脚，并按该引脚自身位宽收口
@@ -183,7 +249,7 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
         // 引脚顺序：A(0) B(1) S(2)
         const LogicVector av = in(0);
         const LogicVector bv = in(1);
-        const LogicSignal sel = in(2).Bit(0);
+        const LogicSignal sel = inSignal(2);
 
         const int w = av.Width() > bv.Width() ? av.Width() : bv.Width();
         LogicVector r(w);
@@ -204,12 +270,119 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
         break;
     }
 
+    case EvalKind::Mux4:
+    {
+        // 引脚顺序：A0(0) A1(1) A2(2) A3(3) S0(4) S1(5)
+        const LogicVector a[4] = {in(0), in(1), in(2), in(3)};
+        const LogicSignal s0 = inSignal(4);
+        const LogicSignal s1 = inSignal(5);
+
+        const int w = a[0].Width();
+        LogicVector r(w);
+        for (int b = 0; b < w; ++b)
+        {
+            const bool s0Known = (s0 == LogicSignal::Zero || s0 == LogicSignal::One);
+            const bool s1Known = (s1 == LogicSignal::Zero || s1 == LogicSignal::One);
+
+            if (s0Known && s1Known)
+            {
+                const int idx = (s1 == LogicSignal::One ? 2 : 0) + (s0 == LogicSignal::One ? 1 : 0);
+                r.SetBit(b, a[idx].Bit(b));
+            }
+            else
+            {
+                // 选择端不定：四路都相等时才敢给确定值
+                const LogicSignal v0 = a[0].Bit(b);
+                bool same = true;
+                for (int i = 1; i < 4; ++i)
+                    if (a[i].Bit(b) != v0)
+                    {
+                        same = false;
+                        break;
+                    }
+                r.SetBit(b, same ? v0 : LogicSignal::X);
+            }
+        }
+        set(0, r);
+        break;
+    }
+
     case EvalKind::FullAdder:
     {
-        // 全加器固定 1 位（多位加法器由 U2 的 addsub 承担）
-        const AdderResult r = FullAdd(in(0).Bit(0), in(1).Bit(0), in(2).Bit(0));
+        // 全加器固定 1 位（多位加法器由 addsub 承担）
+        const AdderResult r = FullAdd(inSignal(0), inSignal(1), inSignal(2));
         set(0, LogicVector::FromSignal(r.sum));
         set(1, LogicVector::FromSignal(r.carry));
+        break;
+    }
+
+    case EvalKind::Decoder:
+    {
+        // 引脚顺序：A0(0) A1(1) EN(2)；输出 Y0..Y3
+        const LogicSignal a0 = inSignal(0);
+        const LogicSignal a1 = inSignal(1);
+        const LogicSignal en = inSignal(2);
+
+        const bool addrKnown = (a0 == LogicSignal::Zero || a0 == LogicSignal::One) &&
+                               (a1 == LogicSignal::Zero || a1 == LogicSignal::One);
+        const int sel = (a1 == LogicSignal::One ? 2 : 0) + (a0 == LogicSignal::One ? 1 : 0);
+
+        for (int i = 0; i < 4; ++i)
+        {
+            LogicSignal v = LogicSignal::X;
+            if (en == LogicSignal::Zero)
+                v = LogicSignal::Zero;
+            else if (en == LogicSignal::One && addrKnown)
+                v = (i == sel) ? LogicSignal::One : LogicSignal::Zero;
+            set(i, LogicVector::FromSignal(v));
+        }
+        break;
+    }
+
+    case EvalKind::Comparator:
+    {
+        // 引脚顺序：A(0) B(1)；输出 GT(0) EQ(1) LT(2)
+        const LogicVector av = in(0);
+        const LogicVector bv = in(1);
+
+        if (av.AllKnown() && bv.AllKnown())
+        {
+            const unsigned long long x = av.ToUnsigned();
+            const unsigned long long y = bv.ToUnsigned();
+            set(0, LogicVector::FromSignal(x > y ? LogicSignal::One : LogicSignal::Zero));
+            set(1, LogicVector::FromSignal(x == y ? LogicSignal::One : LogicSignal::Zero));
+            set(2, LogicVector::FromSignal(x < y ? LogicSignal::One : LogicSignal::Zero));
+        }
+        else
+        {
+            // 有不定位时只有「位宽不同的高位」能给出确定结论，这里统一判 X。
+            set(0, LogicVector::FromSignal(LogicSignal::X));
+            set(1, LogicVector::FromSignal(LogicSignal::X));
+            set(2, LogicVector::FromSignal(LogicSignal::X));
+        }
+        break;
+    }
+
+    case EvalKind::AddSub:
+    {
+        // 引脚顺序：A(0) B(1) SUB(2)；输出 S(0) COUT(1)
+        const LogicVector av = in(0);
+        const LogicVector bv = in(1);
+        const LogicSignal sub = inSignal(2);
+
+        const int w = av.Width() > 1 ? av.Width() : 1;
+        bool carry = false;
+
+        if (sub != LogicSignal::Zero && sub != LogicSignal::One)
+        {
+            set(0, LogicVector(w, LogicSignal::X));
+            set(1, LogicVector::FromSignal(LogicSignal::X));
+            break;
+        }
+
+        const LogicVector sum = AddWidth(av, bv, w, sub == LogicSignal::One, &carry);
+        set(0, sum);
+        set(1, LogicVector::FromSignal(carry ? LogicSignal::One : LogicSignal::Zero));
         break;
     }
 
@@ -234,15 +407,127 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
     }
 
     case EvalKind::Dff:
-        // 时序元件还没有锁存状态，Q / QN 全 X
-        if (!e.driverPins.empty())
+    case EvalKind::Dffe:
+    case EvalKind::Register:
+    case EvalKind::Counter:
+    {
+        // 时序元件的输出只来自锁存状态；没有状态（真值表等纯组合场景）判 X。
+        // 顺序：Q 在前，QN 在后（counter / register 只有一个 Q）。
+        if (e.driverPins.empty()) break;
+        if (seq == nullptr)
+        {
             set(0, LogicVector(outPins[e.driverPins[0]].Width(), LogicSignal::X));
-        if (e.driverPins.size() > 1)
-            set(1, LogicVector(outPins[e.driverPins[1]].Width(), LogicSignal::X));
+            if (e.driverPins.size() > 1)
+                set(1, LogicVector(outPins[e.driverPins[1]].Width(), LogicSignal::X));
+            break;
+        }
+
+        const LogicVector q = seq->q;
+        set(0, q);
+        if (e.driverPins.size() > 1) set(1, q.Not());
         break;
+    }
 
     default:
-        // None / Constant / Clock / InputPort / Tunnel：驱动值由引擎喂，这里不动
+        // None / Constant / Clock / Switch / Tunnel / Probe / 7seg / hex：
+        // 驱动值由引擎喂或只做显示，这里不动。
+        break;
+    }
+}
+
+void LatchSequential(const ComponentInstance& inst, const CompEval& e,
+                     const std::vector<LogicVector>& inPins, SeqState* seq)
+{
+    (void)inst;
+    if (seq == nullptr) return;
+
+    const auto in = [&](int loadIdx) -> LogicVector
+    {
+        if (loadIdx < 0 || loadIdx >= static_cast<int>(e.loadPins.size())) return LogicVector(1);
+        const int pi = e.loadPins[loadIdx];
+        if (pi < 0 || pi >= static_cast<int>(inPins.size())) return LogicVector(1);
+
+        const LogicVector& src = inPins[pi];
+        LogicVector v(src.Width());
+        for (int b = 0; b < src.Width(); ++b)
+        {
+            const LogicSignal s = src.Bit(b);
+            v.SetBit(b, (s == LogicSignal::Z) ? LogicSignal::X : s);
+        }
+        return v;
+    };
+
+    const auto inSignal = [&](int loadIdx) -> LogicSignal
+    {
+        const LogicVector v = in(loadIdx);
+        return v.Width() > 0 ? v.Bit(0) : LogicSignal::X;
+    };
+
+    const int qw = seq->q.Width() > 0 ? seq->q.Width() : 1;
+
+    switch (e.kind)
+    {
+    case EvalKind::Dff:
+        seq->q = in(0).Resize(qw);
+        break;
+
+    case EvalKind::Dffe:
+    {
+        // 引脚顺序：D(0) CLK(1) EN(2)
+        const LogicSignal en = inSignal(2);
+        if (en == LogicSignal::One)
+            seq->q = in(0).Resize(qw);
+        else if (en == LogicSignal::X || en == LogicSignal::Z)
+            seq->q = LogicVector(qw, LogicSignal::X);
+        // EN = 0：保持
+        break;
+    }
+
+    case EvalKind::Register:
+    {
+        // 引脚顺序：D(0) CLK(1) RST(2)，同步复位、高有效
+        const LogicSignal rst = inSignal(2);
+        if (rst == LogicSignal::One)
+            seq->q = LogicVector(qw, LogicSignal::Zero);
+        else if (rst == LogicSignal::X || rst == LogicSignal::Z)
+            seq->q = LogicVector(qw, LogicSignal::X);
+        else
+            seq->q = in(0).Resize(qw);
+        break;
+    }
+
+    case EvalKind::Counter:
+    {
+        // 引脚顺序：CLK(0) RST(1) EN(2)
+        const LogicSignal rst = inSignal(1);
+        const LogicSignal en = inSignal(2);
+
+        if (rst == LogicSignal::One)
+        {
+            seq->q = LogicVector(qw, LogicSignal::Zero);
+        }
+        else if (rst == LogicSignal::X || rst == LogicSignal::Z)
+        {
+            seq->q = LogicVector(qw, LogicSignal::X);
+        }
+        else if (en == LogicSignal::Zero)
+        {
+            // EN = 0：保持
+        }
+        else if (!seq->q.AllKnown())
+        {
+            seq->q = LogicVector(qw, LogicSignal::X);
+        }
+        else
+        {
+            // EN = 1 / X / 悬空都按计数处理（悬空使能默认打开，画布上更直观）
+            const unsigned long long next = (seq->q.ToUnsigned() + 1ULL) & MaskOfWidth(qw);
+            seq->q = LogicVector::FromInt(static_cast<long long>(next), qw);
+        }
+        break;
+    }
+
+    default:
         break;
     }
 }
