@@ -63,7 +63,7 @@ int RunCoreSelfCheck(wxString* report)
     // ---------------------------------------------------------------- 元件库
     r.Section("元件库");
     auto lib = Library::CreateBuiltin();
-    r.Check(lib->Size() >= 36, wxString::Format("内置元件数量 = %zu（期望 >= 36）", lib->Size()));
+    r.Check(lib->Size() >= 38, wxString::Format("内置元件数量 = %zu（期望 >= 38）", lib->Size()));
     r.Check(lib->Find("nand") != nullptr, "能按 type 找到 nand");
     r.Check(lib->Find("不存在的元件") == nullptr, "查不到的 type 返回 nullptr");
     r.Check(!lib->Categories().empty(), wxString::Format("分类数 = %zu", lib->Categories().size()));
@@ -75,6 +75,8 @@ int RunCoreSelfCheck(wxString* report)
     r.Check(lib->Find("switch") != nullptr && lib->Find("probe") != nullptr && lib->Find("7seg") != nullptr &&
                 lib->Find("hex") != nullptr,
             "显示与交互件齐全（switch / probe / 7seg / hex）");
+    r.Check(lib->Find("button") != nullptr && lib->Find("buspin") != nullptr,
+            "瞬时按钮与总线引脚齐全（button / buspin）");
 
     bool definitionsComplete = true;
     bool allTagged = true;
@@ -1199,6 +1201,36 @@ int RunCoreSelfCheck(wxString* report)
                         out[e.driverPins[1]].Bit(0) == LogicSignal::One,
                     "加：15 + 1 = 0，进位 1");
         }
+    }
+
+    // ---------------------------------------------------------------- I/O 件（按钮 / 总线引脚）
+    r.Section("仿真：I/O 件（按钮 / 总线引脚）");
+    {
+        // 总线引脚：同宽透传 A → Y
+        ComponentInstance bp;
+        bp.width = 4;
+        bp.Rebuild(*lib->Find("buspin"));
+        const sim::CompEval bpE = sim::MakeCompEval(bp);
+        r.Check(bpE.kind == sim::EvalKind::BusPin, "总线引脚：类别为 BusPin");
+
+        std::vector<LogicVector> bpIn(bp.pins.size()), bpOut(bp.pins.size());
+        for (size_t i = 0; i < bp.pins.size(); ++i)
+        {
+            const int w = bp.pins[i].width > 0 ? bp.pins[i].width : 1;
+            bpIn[i] = LogicVector(w);
+            bpOut[i] = LogicVector(w);
+        }
+        bpIn[0] = LogicVector::FromInt(0xA, 4);
+        sim::EvalComponent(bp, bpE, bpIn, bpOut, nullptr);
+        r.Check(bpOut[bpE.driverPins[0]].ToUnsigned() == 0xA, "总线引脚：4 位 A = 1010 透传到 Y");
+
+        // 按钮：驱动源 + 不参与保持型翻转
+        ComponentInstance btn;
+        btn.Rebuild(*lib->Find("button"));
+        const sim::CompEval btnE = sim::MakeCompEval(btn);
+        r.Check(btnE.kind == sim::EvalKind::Button, "按钮：类别为 Button");
+        r.Check(btnE.isSource, "按钮：是驱动源（可被按下置电平）");
+        r.Check(!sim::IsToggleable(btnE), "按钮：不走保持型翻转路径（瞬时）");
     }
 
     // ---------------------------------------------------------------- S3 真值表

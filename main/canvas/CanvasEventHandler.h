@@ -181,8 +181,10 @@ private:
     std::vector<std::pair<ComponentInstance*, Point>> m_movingComponents;
     std::vector<WireOriginal> m_movingWires;
 
-    /// 按下时命中的「可翻转元件」（输入端口）。松开时若几乎没移动就翻转它。
+    /// 按下时命中的「可翻转元件」（输入端口 / 拨动开关）。松开时若几乎没移动就翻转它。
     int m_clickToggleCompId = -1;
+    /// 按住中的瞬时按钮：按下置 1，松开（OnLeftUp）回 0。
+    int m_buttonPressedId = -1;
     Point m_pressCanvasPos;
 
     bool m_rubberBanding = false;

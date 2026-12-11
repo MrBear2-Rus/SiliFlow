@@ -740,6 +740,38 @@ std::unique_ptr<Library> Library::CreateBuiltin()
         lib->Add(std::move(d));
     }
 
+    // 按钮（瞬时）：按下为 1，松开回 0
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "button";
+        d->name = "按钮";
+        d->category = "输入输出";
+        d->kind = "button";
+        d->description = "按住为 1，松开回 0（瞬时）";
+        d->size = wxSize(56, 44);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 56, 44)));
+        d->shapes.push_back(MakeCircle(Point(28, 20), 10));
+        d->shapes.push_back(MakeText(Point(28, 37), "BTN", 7, palette::kTextDim, true));
+        d->outputs.push_back(Pin{Point(56, 22), PinDir::Output, "Y", 0, false, 1});
+        lib->Add(std::move(d));
+    }
+
+    // 总线引脚：同宽透传，作为总线上的命名测试点（位宽可调）
+    {
+        auto d = std::make_unique<ComponentDef>();
+        d->type = "buspin";
+        d->name = "总线引脚";
+        d->category = "输入输出";
+        d->kind = "buspin";
+        d->description = "同宽透传 Y = A；位宽跟随元件参数";
+        d->size = wxSize(50, 40);
+        d->shapes.push_back(MakeRect(Rect(0, 0, 50, 40)));
+        d->shapes.push_back(MakeText(Point(25, 20), "BUS", 7, palette::kTextDim, true));
+        d->inputs.push_back(Pin{Point(0, 20), PinDir::Input, "A", 0, false, 0});
+        d->outputs.push_back(Pin{Point(50, 20), PinDir::Output, "Y", 0, false, 0});
+        lib->Add(std::move(d));
+    }
+
     return lib;
 }
 
