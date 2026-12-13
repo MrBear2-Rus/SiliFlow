@@ -337,6 +337,102 @@ void CheckRecovery(const wxString& root, const wxString& fixture)
     recovery.Clear();
 }
 
+void CheckValidation(const wxString& root, const wxString& fixture)
+{
+    AppContext context;
+    wxString error;
+    if (!context.Initialize() || !context.OpenProject(fixture, &error))
+    {
+        Check("PV00", false, "Prepare validation fixture");
+        return;
+    }
+    auto* current = context.Proj();
+    current->MarkDirty();
+    const Json original = current->ToJson();
+    const wxString file = wxFileName(root, "invalid-project.sfproj").GetFullPath();
+    const auto rejected = [&](const char* id, const std::string& bytes, const char* description)
+    {
+        error.clear();
+        Check(id, WriteProjectFileAtomically(file, bytes, &error) &&
+              !context.OpenProject(file, &error) && !error.empty() &&
+              context.Proj() == current && context.Proj()->dirty && context.Proj()->ToJson() == original,
+              description);
+        // The baseline may accept invalid data. Reload so each case starts from the same state.
+        if (context.Proj() != current || context.Proj()->ToJson() != original)
+        {
+            context.OpenProject(fixture, nullptr);
+            current = context.Proj();
+            current->MarkDirty();
+        }
+    };
+    rejected("PV01", "{bad", "Reject malformed JSON and keep the current project");
+    auto bad = original;
+    bad["version"] = 99;
+    rejected("PV02", bad.dump(), "Reject unsupported version");
+    bad = original;
+    bad["sheets"][0]["components"][1]["id"] = 1;
+    rejected("PV03", bad.dump(), "Reject a duplicate component ID");
+    bad = original;
+    bad["sheets"][0]["components"][0].erase("id");
+    rejected("PV04", bad.dump(), "Reject a missing component ID");
+    bad = original;
+    bad["sheets"][0]["components"][0]["type"] = "missing-definition";
+    rejected("PV05", bad.dump(), "Reject unknown component type");
+    for (const auto& [id, width] : {std::pair{"PV06", 0}, std::pair{"PV07", -1}, std::pair{"PV08", kMaxBusWidth + 1}})
+    {
+        bad = original;
+        bad["sheets"][0]["components"][0]["width"] = width;
+        rejected(id, bad.dump(), "Reject out-of-range component width");
+    }
+    bad = original;
+    bad["sheets"][0]["wires"][1]["id"] = 1;
+    rejected("PV09", bad.dump(), "Reject duplicate wire ID");
+    bad = original;
+    bad["sheets"][0]["wires"][0]["left"]["comp"] = 1000;
+    rejected("PV10", bad.dump(), "Reject missing endpoint component");
+    bad = original;
+    bad["sheets"][0]["wires"][0]["left"]["pin"] = 200;
+    rejected("PV11", bad.dump(), "Reject out-of-range pin index");
+    bad = original;
+    bad["sheets"].push_back(bad["sheets"][0]);
+    rejected("PV12", bad.dump(), "Reject duplicate sheet name");
+    bad = original;
+    bad["sheets"][0]["wires"] = "not an array";
+    rejected("PV13", bad.dump(), "Reject wrong structural field type");
+    bad = original;
+    bad["sheets"][0]["components"][0]["id"] = -1;
+    rejected("PV17", bad.dump(), "Reject a negative component ID");
+    bad = original;
+    bad["sheets"][0]["components"][0]["id"] = 4294967297ULL;
+    rejected("PV14", bad.dump(), "Reject oversized component ID before narrowing");
+
+    const wxString snapshot = wxFileName(root, "invalid-snapshot.sfproj.autosave").GetFullPath();
+    const Json envelope = {{"recoveryVersion", 1}, {"originalPath", ""}, {"project", bad}};
+    const size_t undoCount = context.Undo().UndoCount();
+    Check("PV18", WriteProjectFileAtomically(snapshot, envelope.dump(), &error) &&
+          !context.RestoreProject(snapshot, &error) && context.Proj() == current &&
+          current->ToJson() == original && context.Undo().UndoCount() == undoCount &&
+          error.Contains("元件"), "Reject invalid recovery model with a contextual error and keep current state");
+    auto legacy = original;
+    legacy["version"] = 1;
+    auto& sheet = legacy["sheets"][0];
+    sheet.erase("nextCompId");
+    sheet.erase("nextWireId");
+    sheet["components"][0].erase("width");
+    sheet["wires"][0]["left"]["comp"] = -1;
+    sheet["wires"][0]["left"]["pin"] = -1;
+    Project rebuilt;
+    const bool loaded = rebuilt.FromJson(legacy, context.Lib(), &error);
+    Check("PV15", loaded && rebuilt.Top()->FindComponent(1)->width == 1 &&
+          rebuilt.Top()->wires[0]->left.compId == -1, "Legacy width default and dangling endpoint remain legal");
+    if (loaded)
+    {
+        auto* added = rebuilt.Top()->AddComponent(*context.Lib()->Find("input"), Point(550, 500));
+        auto* wire = rebuilt.Top()->AddWire(End(*added), End(*rebuilt.Top()->FindComponent(3)));
+        Check("PV16", added->id == 7 && wire->id == 7, "Rebuild legacy allocators without collisions");
+    }
+}
+
 void CheckExamples(Library& library, const wxString& directory)
 {
     const auto level = [](int bit) { return bit ? LogicSignal::One : LogicSignal::Zero; };
@@ -398,6 +494,7 @@ int main(int argc, char** argv)
     {
         CheckRecovery(wxFileName(wxString::FromUTF8(argv[1])).GetPath(), wxString::FromUTF8(argv[2]));
         CheckExamples(*lib, wxString::FromUTF8(argv[3]));
+        CheckValidation(wxFileName(wxString::FromUTF8(argv[1])).GetPath(), wxString::FromUTF8(argv[2]));
     }
     return failed == 0 ? 0 : 1;
 }

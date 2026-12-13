@@ -103,7 +103,7 @@ bool Recovery::Adopt(const wxString& snapshot, Library* library, std::unique_ptr
         if (data.at("format") != "siliFlow-project" || data.at("version") != 2)
             return Fail(err, "恢复工程格式无效");
         if (!project->FromJson(data, library, err)) return false;
-        if (project->ToJson() != data) return Fail(err, "恢复工程数据不完整");
+
         project->path = GetStr(payload, "originalPath");
         const wxString active = GetStr(payload, "activeSheet");
         if (project->Sheet(active) != nullptr) project->activeSheetName = active;

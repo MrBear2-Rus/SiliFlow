@@ -332,6 +332,7 @@ Json Wire::ToJson() const
 {
     Json j;
     j["id"] = id;
+    j["strokeWidth"] = strokeWidth;
 
     Json points = Json::array();
     for (const ControlPoint& cp : pts)
@@ -361,6 +362,7 @@ Json Wire::ToJson() const
 void Wire::FromJson(const Json& j)
 {
     id = GetInt(j, "id", 0);
+    strokeWidth = GetInt(j, "strokeWidth", 2);
 
     pts.clear();
     if (Has(j, "points") && j["points"].is_array())
