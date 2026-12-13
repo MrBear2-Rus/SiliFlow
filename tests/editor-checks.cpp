@@ -5,6 +5,7 @@
 #include "core/Project.h"
 #include "core/TextConv.h"
 #include "core/sim/SimEngine.h"
+#include "core/sim/TruthTable.h"
 
 #include <wx/init.h>
 #include <wx/filename.h>
@@ -433,6 +434,98 @@ void CheckValidation(const wxString& root, const wxString& fixture)
     }
 }
 
+void CheckTruthExport(Library& library, const wxString& root)
+{
+    const auto single = [&](int width, bool withOutput)
+    {
+        CircuitSheet sheet;
+        auto* in = sheet.AddComponent(*library.Find("input"), Point(0, 0));
+        in->width = width;
+        in->Rebuild(*in->def);
+        if (withOutput)
+        {
+            auto* out = sheet.AddComponent(*library.Find("output"), Point(100, 0));
+            out->width = width;
+            out->Rebuild(*out->def);
+            sheet.AddWire(End(*in), End(*out));
+        }
+        return sim::TruthTable::Build(sheet);
+    };
+    const auto bus = single(3, true);
+    Check("TT01", bus.ok && bus.RowCount() == 8 && bus.rows.back().outputs[0].ToText() == "111",
+          "Multi-bit truth table propagates the full vector");
+    const auto limit = single(12, true);
+    Check("TT02", limit.ok && limit.RowCount() == 4096, "Twelve bits produce 4096 rows");
+    Check("TT03", !single(13, true).ok, "Thirteen bits are rejected");
+    Check("TT04", !sim::TruthTable::Build(CircuitSheet{}).ok, "No input is rejected");
+    Check("TT05", !single(1, false).ok, "No output is rejected");
+
+    sim::TruthTableResult result;
+    result.ok = true;
+    result.inputs = {{1, "English", 1}, {2, "中,文", 2}, {3, "双\"引号", 1}, {4, "两\n行", 1}};
+    result.outputs = {{5, "重复", 1}, {6, "重复", 1}, {7, " ", 1}};
+    result.rows = {{{LogicVector::FromText("0"), LogicVector::FromText("01"),
+                    LogicVector::FromText("1"), LogicVector::FromText("0")},
+                   {LogicVector::FromText("X"), LogicVector::FromText("Z"), LogicVector::FromText("1")}}};
+    const wxString csv = sim::TruthTable::ToCsv(result);
+    Check("TT06", csv.Contains("\"中,文[2]\"") && csv.Contains("\"双\"\"引号\"") &&
+          csv.Contains("\"两\n行\""), "Quote comma quote and embedded line break with width suffix");
+    Check("TT07", csv.Contains("重复 #5") && csv.Contains("重复 #6") && csv.Contains("#7") &&
+          csv.Contains("0,01,1,0,X,Z,1"), "Identify duplicate or blank labels and preserve X and Z");
+
+    wxString error;
+    const wxString path = wxFileName(root, "truth-table.csv").GetFullPath();
+    std::string bytes;
+    const bool saved = sim::TruthTable::WriteCsv(result, path, &error);
+    Check("TT08", saved && ReadProjectFile(path, bytes, &error) &&
+          bytes == "\xEF\xBB\xBF" + ToUtf8(csv) && csv.EndsWith("\r\n"),
+          "Export preserves UTF-8 BOM and CRLF records");
+    const wxString invalid = wxFileName(wxFileName(root, "missing-csv-dir").GetFullPath(), "table.csv").GetFullPath();
+    Check("TT09", !sim::TruthTable::WriteCsv(result, invalid, &error) && !error.empty() && !wxFileExists(invalid),
+          "Missing destination directory reports an export failure");
+#ifdef __WXMSW__
+    const HANDLE held = ::CreateFileW(path.wc_str(), GENERIC_READ, FILE_SHARE_READ,
+                                      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    const bool refused = !sim::TruthTable::WriteCsv(result, path, &error);
+    if (held != INVALID_HANDLE_VALUE) ::CloseHandle(held);
+    std::string afterFailure;
+    Check("TT10", held != INVALID_HANDLE_VALUE && refused && !error.empty() &&
+          ReadProjectFile(path, afterFailure, &error) && afterFailure == bytes,
+          "Locked destination is preserved and failure is returned");
+#endif
+
+    AppContext context;
+    if (!context.Initialize()) { Check("TT11", false, "Initialize state isolation fixture"); return; }
+    auto& sheet = *context.Proj()->Top();
+    auto* data = sheet.AddComponent(*context.Lib()->Find("input"), Point(10, 80));
+    auto* clk = sheet.AddComponent(*context.Lib()->Find("clock"), Point(10, 260));
+    auto* ff = sheet.AddComponent(*context.Lib()->Find("dff"), Point(260, 80));
+    auto* out = sheet.AddComponent(*context.Lib()->Find("output"), Point(500, 80));
+    sheet.AddWire(End(*data), End(*ff, 0));
+    sheet.AddWire(End(*clk), End(*ff, 1));
+    sheet.AddWire(End(*ff, 2), End(*out));
+    {
+        ScopeTransaction edit(sheet, &context.Undo(), context.Lib(), "rename input");
+        data->label = "D";
+        edit.Commit();
+    }
+    auto& engine = context.Sim();
+    engine.Attach(&sheet);
+    engine.SetForced(data->id, LogicVector::FromText("1"));
+    engine.Tick();
+    const auto before = sheet.ToJson();
+    const auto ticks = engine.TickCount();
+    const auto history = context.Undo().UndoCount();
+    const auto table = sim::TruthTable::Build(sheet);
+    LogicVector forced;
+    Check("TT11", sim::TruthTable::HasSequentialComponents(sheet) && table.ok &&
+          table.rows[0].outputs[0].ToText() == "0" && table.rows[1].outputs[0].ToText() == "0" &&
+          sheet.ToJson() == before && history == 1 && context.Undo().UndoCount() == history &&
+          engine.TickCount() == ticks && ticks == 1 && engine.PinSignal(ff->id, 2) == LogicSignal::One &&
+          engine.ForcedValue(data->id, &forced) && forced.ToText() == "1",
+          "Truth table uses power-on state and leaves live latch tick model and undo untouched");
+}
+
 void CheckExamples(Library& library, const wxString& directory)
 {
     const auto level = [](int bit) { return bit ? LogicSignal::One : LogicSignal::Zero; };
@@ -495,6 +588,7 @@ int main(int argc, char** argv)
         CheckRecovery(wxFileName(wxString::FromUTF8(argv[1])).GetPath(), wxString::FromUTF8(argv[2]));
         CheckExamples(*lib, wxString::FromUTF8(argv[3]));
         CheckValidation(wxFileName(wxString::FromUTF8(argv[1])).GetPath(), wxString::FromUTF8(argv[2]));
+        CheckTruthExport(*lib, wxFileName(wxString::FromUTF8(argv[1])).GetPath());
     }
     return failed == 0 ? 0 : 1;
 }

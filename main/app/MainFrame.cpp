@@ -768,6 +768,7 @@ void MainFrame::WireServices()
 
     m_ctx.onSheetChanged = [this]
     {
+        if (m_truthPanel != nullptr) m_truthPanel->Invalidate();
         // 图纸改了 → 求值图作废，重算一次再刷新视图
         m_ctx.Sim().MarkDirty();
         m_ctx.Sim().Evaluate();
@@ -785,6 +786,7 @@ void MainFrame::WireServices()
 
     m_ctx.onActiveSheetChanged = [this]
     {
+        if (m_truthPanel != nullptr) m_truthPanel->Invalidate();
         RebindSim();
         UpdateUndoMenuState();
         // 新建 / 切换图纸后，把当前网格偏好补到这张画布上（新页默认是出厂值）
