@@ -1,6 +1,10 @@
 #include "TruthTable.h"
+#include "GateEval.h"
+#include "core/Project.h"
 
 #include <algorithm>
+#include <map>
+#include <set>
 
 namespace sf
 {
@@ -119,46 +123,83 @@ TruthTableResult TruthTable::Build(const CircuitSheet& sheet)
     return result;
 }
 
+std::vector<wxString> TruthTable::ColumnTitles(const TruthTableResult& result)
+{
+    std::vector<std::pair<int, wxString>> columns;
+    std::map<wxString, size_t> counts;
+    for (const auto* ports : {&result.inputs, &result.outputs})
+        for (const auto& port : *ports)
+        {
+            wxString title = port.name;
+            if (wxString(title).Trim().Trim(false).empty())
+                title = wxString::Format("端口 #%d", port.compId);
+            if (port.width > 1) title += wxString::Format("[%d]", port.width);
+            ++counts[title];
+            columns.emplace_back(port.compId, title);
+        }
+
+    std::vector<wxString> titles;
+    std::set<wxString> used;
+    for (const auto& [id, original] : columns)
+    {
+        wxString title = original;
+        if (counts[original] > 1) title += wxString::Format(" #%d", id);
+        while (!used.insert(title).second) title += wxString::Format(" #%d", id);
+        titles.push_back(title);
+    }
+    return titles;
+}
+
 wxString TruthTable::ToCsv(const TruthTableResult& result)
 {
     if (!result.ok) return wxString();
 
     wxString csv;
-
-    // 表头：列名 + 位宽（多位列才能和位串对上）
-    for (size_t i = 0; i < result.inputs.size(); ++i)
+    const auto titles = ColumnTitles(result);
+    for (size_t i = 0; i < titles.size(); ++i)
     {
-        const TruthTableColumn& c = result.inputs[i];
-        csv += (i == 0) ? wxString() : wxString(",");
-        csv += c.name;
-        if (c.width > 1) csv += wxString::Format("[%d]", c.width);
+        if (i != 0) csv += ",";
+        wxString field = titles[i];
+        if (field.find_first_of(",\"\r\n") != wxString::npos)
+        {
+            field.Replace("\"", "\"\"");
+            field = wxString("\"") + field + "\"";
+        }
+        csv += field;
     }
-    for (const TruthTableColumn& c : result.outputs)
-    {
-        csv += ",";
-        csv += c.name;
-        if (c.width > 1) csv += wxString::Format("[%d]", c.width);
-    }
-    csv += "\n";
+    csv += "\r\n";
 
     for (const TruthTableRow& row : result.rows)
     {
         bool first = true;
-        for (const LogicVector& v : row.inputs)
-        {
-            if (!first) csv += ",";
-            first = false;
-            csv += BitsText(v);
-        }
-        for (const LogicVector& v : row.outputs)
-        {
-            csv += ",";
-            csv += BitsText(v);
-        }
-        csv += "\n";
+        for (const auto* values : {&row.inputs, &row.outputs})
+            for (const LogicVector& value : *values)
+            {
+                if (!first) csv += ",";
+                first = false;
+                csv += BitsText(value);
+            }
+        csv += "\r\n";
     }
-
     return csv;
+}
+
+bool TruthTable::WriteCsv(const TruthTableResult& result, const wxString& path, wxString* error)
+{
+    if (!result.ok)
+    {
+        if (error != nullptr) *error = "没有可导出的真值表，请重新生成。";
+        return false;
+    }
+    return WriteProjectFileAtomically(path, "\xEF\xBB\xBF" + ToUtf8(ToCsv(result)), error);
+}
+
+bool TruthTable::HasSequentialComponents(const CircuitSheet& sheet)
+{
+    return std::any_of(sheet.components.begin(), sheet.components.end(), [](const auto& part)
+    {
+        return part != nullptr && part->def != nullptr && IsSequentialKind(KindOf(*part->def));
+    });
 }
 
 wxString TruthTable::Summary(const TruthTableResult& result)

@@ -68,6 +68,9 @@ public:
 
     /// 导出 CSV 文本（逗号分隔，数值用二进制位串，左高右低）。
     static wxString ToCsv(const TruthTableResult& result);
+    static std::vector<wxString> ColumnTitles(const TruthTableResult& result);
+    static bool WriteCsv(const TruthTableResult& result, const wxString& path, wxString* error);
+    static bool HasSequentialComponents(const CircuitSheet& sheet);
 
     /// 一行摘要（面板标题 / 状态栏用）。
     static wxString Summary(const TruthTableResult& result);

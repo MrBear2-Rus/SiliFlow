@@ -33,6 +33,7 @@ public:
 
     /// 对当前活动图纸重新生成真值表。没有活动图纸 / 生成失败都会更新面板文案。
     bool Generate();
+    void Invalidate();
 
     /// 把当前结果导出为 CSV（UTF-8 带 BOM，Excel 直接可读）。返回是否写出成功。
     bool ExportCsv();
@@ -44,7 +45,7 @@ public:
 
 private:
     void FillList();
-    wxString ColumnTitle(const sim::TruthTableColumn& col) const;
+    bool m_hasSequentialComponents = false;
 
     Services* m_services = nullptr;
 

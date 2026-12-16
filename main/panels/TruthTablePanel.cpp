@@ -6,7 +6,6 @@
 
 #include <wx/button.h>
 #include <wx/filedlg.h>
-#include <wx/file.h>
 #include <wx/listctrl.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -59,10 +58,12 @@ TruthTablePanel::TruthTablePanel(wxWindow* parent, Services* services, wxWindowI
     SetSizer(root);
 }
 
-wxString TruthTablePanel::ColumnTitle(const sim::TruthTableColumn& col) const
+void TruthTablePanel::Invalidate()
 {
-    if (col.width > 1) return wxString::Format("%s[%d]", col.name, col.width);
-    return col.name;
+    if (!m_result.ok) return;
+    sim::TruthTableResult stale;
+    stale.error = "工程或活动图纸已变化，请重新生成真值表。";
+    SetResult(stale);
 }
 
 bool TruthTablePanel::Generate()
@@ -84,6 +85,7 @@ bool TruthTablePanel::Generate()
         return false;
     }
 
+    m_hasSequentialComponents = sim::TruthTable::HasSequentialComponents(*sheet);
     SetResult(sim::TruthTable::Build(*sheet));
     return m_result.ok;
 }
@@ -105,7 +107,10 @@ void TruthTablePanel::SetResult(const sim::TruthTableResult& result)
         else
         {
             m_hint->SetForegroundColour(ui::kTertiary);
-            m_hint->SetLabel(wxString::Format("共 %d 行；CSV 可用 Excel 直接打开。", m_result.RowCount()));
+            wxString hint = wxString::Format("共 %d 行；CSV 可用 Excel 直接打开。", m_result.RowCount());
+            if (m_hasSequentialComponents)
+                hint += "\n含时序元件：表格按上电初态计算组合输出，不推进时钟，也不是状态转换表。";
+            m_hint->SetLabel(hint);
         }
         m_hint->Wrap(GetClientSize().x > 0 ? GetClientSize().x - FromDIP(24) : 600);
         Layout();
@@ -122,7 +127,7 @@ void TruthTablePanel::FillList()
     m_list->DeleteAllItems();
     while (m_list->GetColumnCount() > 0) m_list->DeleteColumn(0);
 
-    if (!m_result.ok) 
+    if (!m_result.ok)
     {
         m_list->Thaw();
         return;
@@ -130,10 +135,8 @@ void TruthTablePanel::FillList()
 
     int col = 0;
     m_list->InsertColumn(col++, "#", wxLIST_FORMAT_RIGHT, FromDIP(46));
-    for (const sim::TruthTableColumn& c : m_result.inputs)
-        m_list->InsertColumn(col++, ColumnTitle(c), wxLIST_FORMAT_LEFT, FromDIP(96));
-    for (const sim::TruthTableColumn& c : m_result.outputs)
-        m_list->InsertColumn(col++, ColumnTitle(c), wxLIST_FORMAT_LEFT, FromDIP(96));
+    for (const auto& title : sim::TruthTable::ColumnTitles(m_result))
+        m_list->InsertColumn(col++, title, wxLIST_FORMAT_LEFT, FromDIP(96));
 
     for (int i = 0; i < m_result.RowCount(); ++i)
     {
@@ -156,22 +159,10 @@ bool TruthTablePanel::ExportCsv()
                      "CSV 文件 (*.csv)|*.csv|所有文件 (*.*)|*.*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dlg.ShowModal() != wxID_OK) return false;
 
-    wxFile file;
-    if (!file.Create(dlg.GetPath(), true) || !file.Open(dlg.GetPath(), wxFile::write))
+    wxString error;
+    if (!sim::TruthTable::WriteCsv(m_result, dlg.GetPath(), &error))
     {
-        wxMessageBox("无法写入文件：" + dlg.GetPath(), "导出真值表", wxOK | wxICON_ERROR, this);
-        return false;
-    }
-
-    // Excel 认 BOM；没有 BOM 时中文列名在简体中文 Windows 上会变乱码。
-    const wxString text = wxString::FromUTF8("\xEF\xBB\xBF") + sim::TruthTable::ToCsv(m_result);
-    const wxScopedCharBuffer utf8 = text.ToUTF8();
-    const bool ok = file.Write(utf8.data(), utf8.length()) == utf8.length();
-    file.Close();
-
-    if (!ok)
-    {
-        wxMessageBox("写入不完整：" + dlg.GetPath(), "导出真值表", wxOK | wxICON_ERROR, this);
+        wxMessageBox(error, "导出真值表", wxOK | wxICON_ERROR, this);
         return false;
     }
 
