@@ -233,6 +233,7 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
                 m_dragSelecting = false;
                 m_movingComponents.clear();
                 m_movingWires.clear();
+                m_dragAttachedWires.clear();
                 m_panel->Tools().SetSelect(SelectState::Idle);
                 AbandonTransaction();
 
@@ -254,6 +255,7 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
             m_dragSelecting = false;
             m_movingComponents.clear();
             m_movingWires.clear();
+            m_dragAttachedWires.clear();
             m_panel->Tools().SetSelect(SelectState::Idle);
             CommitTransaction();
             m_panel->NotifyContentChanged();
@@ -398,6 +400,36 @@ void CanvasEventHandler::HandleSelectDown(const Point& canvasPos, bool shift)
             o.left = w->left;
             o.right = w->right;
             m_movingWires.push_back(std::move(o));
+        }
+
+        // 拖动时会对手臂元件调用 SyncWireEndpoints，把所有挂在它上面的导线一起重排
+        // （包括没被选中的那些）。取消手势时必须把它们也还原，否则导线会挂在旧坐标上，
+        // 表现就是「元件回到原位了，线却乱了」。
+        m_dragAttachedWires.clear();
+        for (const auto& entry : m_movingComponents)
+        {
+            if (entry.first == nullptr) continue;
+            for (const auto& w : sheet->wires)
+            {
+                if (w == nullptr) continue;
+                if (w->left.compId != entry.first->id && w->right.compId != entry.first->id) continue;
+
+                bool duplicated = false;
+                for (const WireOriginal& o : m_dragAttachedWires)
+                    if (o.wire == w.get())
+                    {
+                        duplicated = true;
+                        break;
+                    }
+                if (duplicated) continue;
+
+                WireOriginal o;
+                o.wire = w.get();
+                o.pts = w->pts;
+                o.left = w->left;
+                o.right = w->right;
+                m_dragAttachedWires.push_back(std::move(o));
+            }
         }
 
         m_panel->Tools().SetSelect(SelectState::DragSelect);
@@ -751,8 +783,21 @@ void CanvasEventHandler::OnLeave(wxMouseEvent& WXUNUSED(event))
 
 void CanvasEventHandler::OnCaptureLost()
 {
+    // 系统把鼠标捕获收走（Alt+Tab 切窗口、别的程序抢焦点、UAC 弹窗…）时，
+    // 我们收不到「松开鼠标」这条消息。只清平移标记的话，拖动会一直挂着：
+    // 切回来元件继续跟着鼠标跑，撤销栈里也多出一笔没提交的事务。
+    // 这里把进行中的手势整个作废（元件回原位、清预览、事务不进撤销栈）。
+    const bool gestureActive = m_dragSelecting || m_rubberBanding || m_hasPendingStart || m_drawingShape ||
+                               m_editingWireId >= 0 || m_leftPanning || m_middlePanning;
+
+    if (gestureActive || m_tx != nullptr)
+    {
+        CancelGesture();
+    }
+
     m_leftPanning = false;
     m_middlePanning = false;
+    m_clickToggleCompId = -1;  // 这一下不再算「单击翻转」
 }
 
 // -----------------------------------------------------------------------------
@@ -1377,6 +1422,16 @@ void CanvasEventHandler::CancelGesture()
             o.wire->right = o.right;
         }
 
+        // 拖动时被 SyncWireEndpoints 重排、但没被选中的那些导线也要还原，
+        // 否则元件回原位后导线仍挂在中途坐标上。
+        for (const WireOriginal& o : m_dragAttachedWires)
+        {
+            if (o.wire == nullptr) continue;
+            o.wire->pts = o.pts;
+            o.wire->left = o.left;
+            o.wire->right = o.right;
+        }
+
         if (m_editingWireId >= 0)
         {
             if (Wire* w = sheet->FindWire(m_editingWireId))
@@ -1391,6 +1446,7 @@ void CanvasEventHandler::CancelGesture()
 
     m_movingComponents.clear();
     m_movingWires.clear();
+    m_dragAttachedWires.clear();
     m_editingWireId = -1;
     m_editingCpIndex = -1;
     m_dragSelecting = false;
