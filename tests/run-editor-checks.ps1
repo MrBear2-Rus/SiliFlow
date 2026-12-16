@@ -39,11 +39,25 @@ try {
         $p = Start-Process "$out\app\main.exe" --selfcheck -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$out\selfcheck.stdout.log" -RedirectStandardError "$out\selfcheck.stderr.log"
         $self = $p.ExitCode
 
-        $smoke = Start-Process "$out\app\main.exe" --startup-smoke -WindowStyle Hidden -PassThru -RedirectStandardOutput "$out\startup.stdout.log" -RedirectStandardError "$out\startup.stderr.log"
+        # The GUI executable is a Windows subsystem binary: Start-Process -PassThru does not
+        # expose its exit code under PowerShell 5.1, which would report a passing smoke test
+        # as a failure. Use the .NET process API so the real exit code is available.
+        $smokeInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $smokeInfo.FileName = "$out\app\main.exe"
+        $smokeInfo.Arguments = '--startup-smoke'
+        $smokeInfo.UseShellExecute = $false
+        $smokeInfo.RedirectStandardOutput = $true
+        $smokeInfo.RedirectStandardError = $true
+        $smokeInfo.CreateNoWindow = $true
+        $smoke = New-Object System.Diagnostics.Process
+        $smoke.StartInfo = $smokeInfo
+        $null = $smoke.Start()
         if (!$smoke.WaitForExit(15000)) {
-            Stop-Process -Id $smoke.Id
+            $smoke.Kill()
             throw 'Window startup smoke check timed out.'
         }
+        [IO.File]::WriteAllText("$out\startup.stdout.log", $smoke.StandardOutput.ReadToEnd())
+        [IO.File]::WriteAllText("$out\startup.stderr.log", $smoke.StandardError.ReadToEnd())
         $startup = $smoke.ExitCode
 
         # Derive compiler flags and wxWidgets links from the app project. Reuse the
@@ -70,7 +84,14 @@ try {
         $checksBuild = $LASTEXITCODE
         if ($checksBuild -ne 0) { throw "Regression build failed. See $out\checks-build.log." }
 
+        # The regression binary deliberately triggers save/export failures (AS09, TT09, TT10)
+        # and those warnings go to stderr. PowerShell 5.1 turns native stderr into error
+        # records, which the script-wide Stop preference would treat as a crash even when
+        # every case passed. Relax it for this one call; warnings still land in the log.
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
         & "$out\checks\editor-checks.exe" @testArgs 2> "$out\checks.stderr.log" | Set-Content "$out\results.csv" -Encoding utf8
+        $ErrorActionPreference = $previousPreference
         $checks = $LASTEXITCODE
         if ($self -ne 0 -or $checks -ne 0 -or $startup -ne 0) { throw "A test failed. See $out." }
     } finally {
