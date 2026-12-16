@@ -249,10 +249,20 @@ void CanvasRenderer::DrawOneComponent(wxGraphicsContext* gc, const ComponentInst
 
     if (preview) gc->BeginLayer(0.5);
 
-    // 图元：整体平移过去画，避免每帧复制形状
+    // 图元：整体平移过去画，避免每帧复制形状。
+    // hex 元件的符号里烘焙了一个占位文字「0」（见 core/Library.cpp），实时读数又画在同一位置，
+    // 两者叠起来就是「灰 0 后面透着黑 1」，看着像重影。画实时值时跳过这个占位文字；
+    // 放置预览（preview）没有实时值，仍然显示它，这样拖出来时不会是个空框。
+    const bool hideHexPlaceholder =
+        !preview && opts.sim != nullptr && comp.def != nullptr && comp.def->kind == "hex";
+
     gc->PushState();
     gc->Translate(comp.pos.x, comp.pos.y);
-    for (const Shape& s : comp.xShapes) DrawShape(gc, s);
+    for (const Shape& s : comp.xShapes)
+    {
+        if (hideHexPlaceholder && std::holds_alternative<TextShape>(s)) continue;
+        DrawShape(gc, s);
+    }
     gc->PopState();
 
     // 引脚
