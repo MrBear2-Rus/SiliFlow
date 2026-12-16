@@ -183,7 +183,9 @@ private:
 
     /// 按下时命中的「可翻转元件」（输入端口）。松开时若几乎没移动就翻转它。
     int m_clickToggleCompId = -1;
-    Point m_pressCanvasPos;
+    /// 按下时的**屏幕**坐标。「单击」阈值按屏幕像素算，否则缩小视图后阈值只剩 1~2 像素，
+    /// 手一抖就被判成拖动，输入端口点十次才翻转一次。
+    Point m_pressDevicePos;
 
     bool m_rubberBanding = false;
     std::vector<Point> m_rubberBand;

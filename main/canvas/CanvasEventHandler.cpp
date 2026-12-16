@@ -160,6 +160,7 @@ void CanvasEventHandler::OnLeftDown(wxMouseEvent& event)
     const Point device(event.GetX(), event.GetY());
     const Point canvasPos = m_panel->DeviceToCanvas(device);
     const Point snapped = m_panel->Snap(canvasPos, event.ShiftDown());
+    m_pressDevicePos = device;  // 「单击 vs 拖动」的参照点，见 OnLeftUp
 
     if (m_spacePanning)
     {
@@ -219,10 +220,12 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
         // 这条必须排在拖动提交前面 —— 翻转电平不进撤销栈，所以按下的那笔事务要作废。
         if (m_clickToggleCompId >= 0)
         {
-            const int tdx = rawCanvas.x - m_pressCanvasPos.x;
-            const int tdy = rawCanvas.y - m_pressCanvasPos.y;
+            // 阈值按屏幕像素算（再按 DPI 换算），缩放视图不再影响手感。
+            const int tdx = event.GetX() - m_pressDevicePos.x;
+            const int tdy = event.GetY() - m_pressDevicePos.y;
+            const int slop = m_panel->FromDIP(4);
 
-            if (tdx * tdx + tdy * tdy <= 9)  // 画布坐标 3px 以内算单击
+            if (tdx * tdx + tdy * tdy <= slop * slop)  // 屏幕坐标 4px（按 DPI 缩放）以内算单击
             {
                 const int id = m_clickToggleCompId;
                 m_clickToggleCompId = -1;
@@ -377,7 +380,6 @@ void CanvasEventHandler::HandleSelectDown(const Point& canvasPos, bool shift)
             if (svc != nullptr && svc->sim != nullptr && svc->sim->IsToggleable(comp->id))
                 m_clickToggleCompId = comp->id;
         }
-        m_pressCanvasPos = canvasPos;
 
         m_panel->NotifySelectionChanged();
 
