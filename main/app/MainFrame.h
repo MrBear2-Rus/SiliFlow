@@ -17,6 +17,7 @@
 #include <wx/menu.h>
 #include <wx/timer.h>
 
+#include <unordered_map>
 #include <vector>
 
 // -----------------------------------------------------------------------------
@@ -83,6 +84,11 @@ private:
     // ---- 辅助 ----
     CanvasPanel* ActiveCanvas() const;
     CircuitSheet* ActiveSheet() const;
+
+    /// 自绘菜单栏接管菜单后，菜单项里的快捷键不会再注册到窗口。
+    /// 这里把菜单树上所有加速键收进 m_menuAccels，由 OnCharHook 分发。
+    void CollectMenuAccelerators();
+    void OnCharHook(wxKeyEvent& event);
     void UpdateTitle();
     void UpdateStatusBar();
     void UpdateUndoMenuState();
@@ -204,6 +210,9 @@ private:
     AppMenuBar* m_menuBar = nullptr;
     AppToolBar* m_toolBar = nullptr;
     std::vector<wxMenu*> m_menus;  ///< 自绘外壳里承载的弹出菜单（本窗口持有）
+    /// 菜单快捷键表：键 = (修饰键 << 24) | 键码，值 = 菜单命令 id。
+    /// 自绘外壳下 wxMenuBar 被销毁，没有它这些快捷键就完全失效（F5 / Ctrl+T / Ctrl+Z …）。
+    std::unordered_map<long, int> m_menuAccels;
 
     /// 自动节拍。放在这里而不是 core —— 定时器是界面层的事。
     wxTimer m_simTimer;
