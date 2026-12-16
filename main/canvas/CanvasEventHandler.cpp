@@ -160,6 +160,7 @@ void CanvasEventHandler::OnLeftDown(wxMouseEvent& event)
     const Point device(event.GetX(), event.GetY());
     const Point canvasPos = m_panel->DeviceToCanvas(device);
     const Point snapped = m_panel->Snap(canvasPos, event.ShiftDown());
+    m_pressDevicePos = device;  // 「单击 vs 拖动」的参照点，见 OnLeftUp
 
     if (m_spacePanning)
     {
@@ -219,10 +220,12 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
         // 这条必须排在拖动提交前面 —— 翻转电平不进撤销栈，所以按下的那笔事务要作废。
         if (m_clickToggleCompId >= 0)
         {
-            const int tdx = rawCanvas.x - m_pressCanvasPos.x;
-            const int tdy = rawCanvas.y - m_pressCanvasPos.y;
+            // 阈值按屏幕像素算（再按 DPI 换算），缩放视图不再影响手感。
+            const int tdx = event.GetX() - m_pressDevicePos.x;
+            const int tdy = event.GetY() - m_pressDevicePos.y;
+            const int slop = m_panel->FromDIP(4);
 
-            if (tdx * tdx + tdy * tdy <= 9)  // 画布坐标 3px 以内算单击
+            if (tdx * tdx + tdy * tdy <= slop * slop)  // 屏幕坐标 4px（按 DPI 缩放）以内算单击
             {
                 const int id = m_clickToggleCompId;
                 m_clickToggleCompId = -1;
@@ -230,6 +233,7 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
                 m_dragSelecting = false;
                 m_movingComponents.clear();
                 m_movingWires.clear();
+                m_dragAttachedWires.clear();
                 m_panel->Tools().SetSelect(SelectState::Idle);
                 AbandonTransaction();
 
@@ -251,6 +255,7 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
             m_dragSelecting = false;
             m_movingComponents.clear();
             m_movingWires.clear();
+            m_dragAttachedWires.clear();
             m_panel->Tools().SetSelect(SelectState::Idle);
             CommitTransaction();
             m_panel->NotifyContentChanged();
@@ -377,7 +382,6 @@ void CanvasEventHandler::HandleSelectDown(const Point& canvasPos, bool shift)
             if (svc != nullptr && svc->sim != nullptr && svc->sim->IsToggleable(comp->id))
                 m_clickToggleCompId = comp->id;
         }
-        m_pressCanvasPos = canvasPos;
 
         m_panel->NotifySelectionChanged();
 
@@ -396,6 +400,36 @@ void CanvasEventHandler::HandleSelectDown(const Point& canvasPos, bool shift)
             o.left = w->left;
             o.right = w->right;
             m_movingWires.push_back(std::move(o));
+        }
+
+        // 拖动时会对手臂元件调用 SyncWireEndpoints，把所有挂在它上面的导线一起重排
+        // （包括没被选中的那些）。取消手势时必须把它们也还原，否则导线会挂在旧坐标上，
+        // 表现就是「元件回到原位了，线却乱了」。
+        m_dragAttachedWires.clear();
+        for (const auto& entry : m_movingComponents)
+        {
+            if (entry.first == nullptr) continue;
+            for (const auto& w : sheet->wires)
+            {
+                if (w == nullptr) continue;
+                if (w->left.compId != entry.first->id && w->right.compId != entry.first->id) continue;
+
+                bool duplicated = false;
+                for (const WireOriginal& o : m_dragAttachedWires)
+                    if (o.wire == w.get())
+                    {
+                        duplicated = true;
+                        break;
+                    }
+                if (duplicated) continue;
+
+                WireOriginal o;
+                o.wire = w.get();
+                o.pts = w->pts;
+                o.left = w->left;
+                o.right = w->right;
+                m_dragAttachedWires.push_back(std::move(o));
+            }
         }
 
         m_panel->Tools().SetSelect(SelectState::DragSelect);
@@ -749,8 +783,21 @@ void CanvasEventHandler::OnLeave(wxMouseEvent& WXUNUSED(event))
 
 void CanvasEventHandler::OnCaptureLost()
 {
+    // 系统把鼠标捕获收走（Alt+Tab 切窗口、别的程序抢焦点、UAC 弹窗…）时，
+    // 我们收不到「松开鼠标」这条消息。只清平移标记的话，拖动会一直挂着：
+    // 切回来元件继续跟着鼠标跑，撤销栈里也多出一笔没提交的事务。
+    // 这里把进行中的手势整个作废（元件回原位、清预览、事务不进撤销栈）。
+    const bool gestureActive = m_dragSelecting || m_rubberBanding || m_hasPendingStart || m_drawingShape ||
+                               m_editingWireId >= 0 || m_leftPanning || m_middlePanning;
+
+    if (gestureActive || m_tx != nullptr)
+    {
+        CancelGesture();
+    }
+
     m_leftPanning = false;
     m_middlePanning = false;
+    m_clickToggleCompId = -1;  // 这一下不再算「单击翻转」
 }
 
 // -----------------------------------------------------------------------------
@@ -1375,6 +1422,16 @@ void CanvasEventHandler::CancelGesture()
             o.wire->right = o.right;
         }
 
+        // 拖动时被 SyncWireEndpoints 重排、但没被选中的那些导线也要还原，
+        // 否则元件回原位后导线仍挂在中途坐标上。
+        for (const WireOriginal& o : m_dragAttachedWires)
+        {
+            if (o.wire == nullptr) continue;
+            o.wire->pts = o.pts;
+            o.wire->left = o.left;
+            o.wire->right = o.right;
+        }
+
         if (m_editingWireId >= 0)
         {
             if (Wire* w = sheet->FindWire(m_editingWireId))
@@ -1389,6 +1446,7 @@ void CanvasEventHandler::CancelGesture()
 
     m_movingComponents.clear();
     m_movingWires.clear();
+    m_dragAttachedWires.clear();
     m_editingWireId = -1;
     m_editingCpIndex = -1;
     m_dragSelecting = false;

@@ -16,6 +16,7 @@
 #include "ui/UiKit.h"
 
 #include <wx/aboutdlg.h>
+#include <wx/accel.h>
 #include <wx/choice.h>
 #include <wx/clipbrd.h>
 #include <wx/cursor.h>
@@ -33,6 +34,7 @@
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/stdpaths.h>
+#include <wx/textctrl.h>
 #include <wx/toplevel.h>
 #include <wx/utils.h>
 
@@ -570,6 +572,40 @@ void MainFrame::SetupUi()
     m_property->RefreshFromSelection();
 }
 
+namespace
+{
+
+/// 快捷键表的键：修饰键放高位，键码放低位。只关心 Ctrl / Shift / Alt 三档。
+long AccelKey(int flags, int keyCode)
+{
+    const int mods = flags & (wxACCEL_CTRL | wxACCEL_SHIFT | wxACCEL_ALT);
+    return (static_cast<long>(mods) << 24) | static_cast<long>(keyCode);
+}
+
+/// 递归收集菜单树里的加速键（频率档、网格档这些在子菜单里，不能只看第一层）。
+void WalkMenuAccelerators(wxMenu& menu, std::unordered_map<long, int>& out)
+{
+    for (wxMenuItemList::compatibility_iterator node = menu.GetMenuItems().GetFirst(); node != nullptr;
+         node = node->GetNext())
+    {
+        wxMenuItem* item = node->GetData();
+        if (item == nullptr || item->IsSeparator()) continue;
+
+        if (item->IsSubMenu())
+        {
+            if (wxMenu* sub = item->GetSubMenu()) WalkMenuAccelerators(*sub, out);
+            continue;
+        }
+
+        wxAcceleratorEntry* accel = item->GetAccel();  // 调用方负责释放
+        if (accel == nullptr) continue;
+        out[AccelKey(accel->GetFlags(), accel->GetKeyCode())] = item->GetId();
+        delete accel;
+    }
+}
+
+}  // namespace
+
 void MainFrame::SetupAppChrome()
 {
 #if SF_CUSTOM_CHROME
@@ -595,6 +631,11 @@ void MainFrame::SetupAppChrome()
     m_menuBar = new AppMenuBar(this);
     m_menuBar->SetMenus(menus);
     for (auto& e : menus) m_menus.push_back(e.second);
+
+    // 自绘菜单栏没有 wxMenuBar 挂在窗口上，菜单项里写的 \tF5 / \tCtrl+T 不会自动生效。
+    // 这里把菜单树上的加速键收一份，由 OnCharHook 分发，等价于原生菜单栏的行为。
+    CollectMenuAccelerators();
+    Bind(wxEVT_CHAR_HOOK, &MainFrame::OnCharHook, this);
 #else
     // 原生标题栏：菜单交回系统菜单栏，只有工具栏是自绘的。
     // 这样窗口的拖动 / 缩放 / 吸附 / 阴影全部由窗口管理器负责，跨平台最稳。
@@ -605,6 +646,42 @@ void MainFrame::SetupAppChrome()
 #endif
 
     m_toolBar = new AppToolBar(this);
+}
+
+void MainFrame::CollectMenuAccelerators()
+{
+    m_menuAccels.clear();
+    for (wxMenu* menu : m_menus)
+        if (menu != nullptr) WalkMenuAccelerators(*menu, m_menuAccels);
+}
+
+void MainFrame::OnCharHook(wxKeyEvent& event)
+{
+    if (m_menuAccels.empty())
+    {
+        event.Skip();
+        return;
+    }
+
+    // 正在编辑文本框时把 Ctrl+C / Ctrl+V / Ctrl+Z 让给控件，别抢。
+    if (wxTextCtrl* text = dynamic_cast<wxTextCtrl*>(wxWindow::FindFocus()))
+    {
+        event.Skip();
+        return;
+    }
+
+    const int mods = (event.ControlDown() ? wxACCEL_CTRL : 0) | (event.ShiftDown() ? wxACCEL_SHIFT : 0) |
+                     (event.AltDown() ? wxACCEL_ALT : 0);
+    const auto found = m_menuAccels.find(AccelKey(mods, event.GetKeyCode()));
+    if (found == m_menuAccels.end())
+    {
+        event.Skip();
+        return;
+    }
+
+    wxCommandEvent command(wxEVT_MENU, found->second);
+    command.SetEventObject(this);
+    ProcessWindowEvent(command);
 }
 
 void MainFrame::SyncToolBar()

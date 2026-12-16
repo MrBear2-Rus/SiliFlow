@@ -107,6 +107,11 @@ public:
     /// 更新状态栏（光标 + 缩放）
     void UpdateStatusText(const Point& canvasPos);
 
+    /// 视图（缩放 / 平移）变了之后刷新状态栏。
+    /// 之前只有「鼠标移动」和「滚轮」两条路径会刷新，所以用 Ctrl+0 / Ctrl+= 改缩放后，
+    /// 状态栏里的百分比要等鼠标动一下才更新。
+    void RefreshViewStatus();
+
     /// 上下文档位（撤销/重做）发生变化
     void NotifyUndoStateChanged();
 

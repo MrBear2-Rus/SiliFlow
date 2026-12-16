@@ -29,6 +29,10 @@ wxConfigBase* Config()
     wxConfigBase* cfg = wxConfigBase::Get(false);
     if (cfg == nullptr)
     {
+        // 注册表不可写时，wxRegConfig 在构造 / 首次打开键时就会 wxLogError —— GUI 下
+        // 表现为程序一启动就弹「Can't create registry key …」。偏好本来就是有则用、
+        // 无则默认，这里安静降级；真写不进去的结果由 SaveAppSettings 的返回值体现。
+        wxLogNull quiet;
         cfg = new wxConfig(wxTheApp->GetAppName(), wxTheApp->GetVendorName());
         wxConfigBase::Set(cfg);
     }
@@ -42,6 +46,9 @@ AppSettings LoadAppSettings()
     AppSettings s;
     wxConfigBase* cfg = Config();
     if (cfg == nullptr) return s;  // 没初始化配置：用默认值
+
+    // 读失败（键不存在 / 无权限）不该在启动时弹模态框，直接用默认值即可。
+    wxLogNull quiet;
 
     long grid = s.gridStep;
     cfg->Read(kGridStep, &grid, static_cast<long>(s.gridStep));
@@ -71,14 +78,29 @@ bool SaveAppSettings(const AppSettings& settings)
     AppSettings clean = settings;
     clean.Sanitize();
 
-    cfg->Write(kGridStep, static_cast<long>(clean.gridStep));
-    cfg->Write(kSnapEnabled, clean.snapEnabled);
-    cfg->Write(kShowGrid, clean.showGrid);
-    cfg->Write(kAutoSaveSeconds, static_cast<long>(clean.autoSaveSeconds));
+    bool ok = false;
+    {
+        // wxRegConfig 写失败会直接走 wxLogError —— GUI 下就是一个模态错误框，
+        // 把用户刚点完「确定」的操作打断（典型场景：注册表键没有写权限）。
+        // 这里临时吞掉日志，失败信息由调用方在消息面板提示一次，界面继续用当前设置。
+        wxLogNull quiet;
 
-    const bool flushed = cfg->Flush();
-    if (!flushed) wxLogDebug("SiliFlow: wxConfig::Flush() 失败");
-    return flushed;
+        cfg->Write(kGridStep, static_cast<long>(clean.gridStep));
+        cfg->Write(kSnapEnabled, clean.snapEnabled);
+        cfg->Write(kShowGrid, clean.showGrid);
+        cfg->Write(kAutoSaveSeconds, static_cast<long>(clean.autoSaveSeconds));
+
+        const bool flushed = cfg->Flush();
+        if (!flushed) wxLogDebug("SiliFlow: wxConfig::Flush() 失败");
+
+        // Flush 的返回值不足以说明真的写进去了（键不可写时可能是静默失败），
+        // 从注册表读回来比对一次，作为「已落盘」的判据。
+        long written = -1;
+        cfg->Read(kAutoSaveSeconds, &written, -1);
+        ok = flushed && written == static_cast<long>(clean.autoSaveSeconds);
+    }
+
+    return ok;
 }
 
 }  // namespace sf

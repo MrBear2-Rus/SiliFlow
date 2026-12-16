@@ -567,6 +567,54 @@ void CheckExamples(Library& library, const wxString& directory)
     check("EX-H", "half-adder.sfproj", 2, 5, true);
     check("EX-F", "full-adder.sfproj", 3, 5, true);
     check("EX-A", "basic-and.sfproj", 2, 4, false);
+
+    // 4 位计数器示例：加载 + 端点对齐 + 4 拍递增 + 同步复位 + 复位释放后继续计数。
+    {
+        Project project;
+        const wxString path = wxFileName(directory, "4位计数器.sfproj").GetFullPath();
+        bool valid = project.Load(path, &library) && project.Top() != nullptr;
+        if (valid)
+        {
+            for (const auto& wire : project.Top()->wires)
+                for (const auto& end : {wire->left, wire->right})
+                {
+                    const auto* part = project.Top()->FindComponent(end.compId);
+                    valid = valid && part && end.pinIndex >= 0 &&
+                            end.pinIndex < static_cast<int>(part->pins.size()) &&
+                            part->PinPos(end.pinIndex) == end.pos;
+                }
+        }
+        Check("EX-C", valid, "4 位计数器示例加载且端点坐标与引脚一致");
+        if (valid)
+        {
+            // 引脚约定见 docs/S2S3-时序与真值表.md：counter 的 Q 是第 4 个引脚（下标 3），
+            // RST 输入端口是 3 号元件、它的输出是下标 0 的引脚。
+            constexpr int kCounter = 4;
+            constexpr int kCounterQ = 3;
+            constexpr int kResetPort = 3;
+            sim::SimEngine engine;
+            engine.Attach(project.Top());
+            engine.Evaluate();
+            bool counting = true;
+            for (int n = 1; n <= 4; ++n)
+            {
+                engine.Tick();
+                counting = counting &&
+                           engine.PinValue(kCounter, kCounterQ).ToUnsigned() == static_cast<unsigned long long>(n);
+            }
+            Check("EX-C-count", counting, "4 位计数器示例连续 4 拍从 0 递增到 4");
+
+            engine.SetForced(kResetPort, LogicVector::FromSignal(level(1)));
+            engine.Tick();
+            const bool cleared = engine.PinValue(kCounter, kCounterQ).ToUnsigned() == 0;
+            Check("EX-C-reset", cleared, "4 位计数器示例 RST 拉高后一拍同步清零");
+
+            engine.SetForced(kResetPort, LogicVector::FromSignal(level(0)));
+            engine.Tick();
+            Check("EX-C-resume", engine.PinValue(kCounter, kCounterQ).ToUnsigned() == 1,
+                  "4 位计数器示例复位释放后下一拍从 1 重新计数");
+        }
+    }
 }
 }
 

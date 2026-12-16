@@ -87,14 +87,25 @@ void CanvasPanel::SetSheet(CircuitSheet* sheet)
 // -----------------------------------------------------------------------------
 //  视图
 // -----------------------------------------------------------------------------
+void CanvasPanel::RefreshViewStatus()
+{
+    const wxSize client = GetClientSize();
+    UpdateStatusText(DeviceToCanvas(Point(client.x / 2, client.y / 2)));
+}
+
 void CanvasPanel::ZoomAt(double newScale, const Point& deviceAnchor)
 {
     const double clamped = std::clamp(newScale, kMinScale, kMaxScale);
-    if (std::abs(clamped - m_view.scale) < 1e-9) return;
+    if (std::abs(clamped - m_view.scale) < 1e-9)
+    {
+        RefreshViewStatus();
+        return;
+    }
 
     m_view.SetScaleAt(clamped, deviceAnchor);
 
     Refresh(false);
+    RefreshViewStatus();
 }
 
 void CanvasPanel::ZoomBy(double factor, const Point& deviceAnchor)
@@ -112,6 +123,7 @@ void CanvasPanel::ZoomFit()
         m_view.scale = 1.0;
         m_view.offset = wxRealPoint(40, 40);
         Refresh(false);
+        RefreshViewStatus();
         return;
     }
 
@@ -121,6 +133,7 @@ void CanvasPanel::ZoomFit()
         m_view.scale = 1.0;
         m_view.offset = wxRealPoint(40, 40);
         Refresh(false);
+        RefreshViewStatus();
         return;
     }
 
@@ -132,6 +145,7 @@ void CanvasPanel::ZoomFit()
     const Point center(b.x + b.width / 2, b.y + b.height / 2);
     CenterOn(center);
     Refresh(false);
+    RefreshViewStatus();
 }
 
 void CanvasPanel::ZoomReset()
@@ -145,6 +159,7 @@ void CanvasPanel::PanBy(const Point& deviceDelta)
     m_view.offset.x += deviceDelta.x;
     m_view.offset.y += deviceDelta.y;
     Refresh(false);
+    RefreshViewStatus();
 }
 
 void CanvasPanel::CenterOn(const Point& canvasPoint)
@@ -152,6 +167,7 @@ void CanvasPanel::CenterOn(const Point& canvasPoint)
     const wxSize client = GetClientSize();
     m_view.offset.x = client.x / 2 - canvasPoint.x * m_view.scale;
     m_view.offset.y = client.y / 2 - canvasPoint.y * m_view.scale;
+    RefreshViewStatus();
 }
 
 // -----------------------------------------------------------------------------
