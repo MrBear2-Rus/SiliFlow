@@ -70,6 +70,9 @@ struct ViewInfo
 struct RenderOptions
 {
     bool showGrid = true;
+    /// 细网格步长（逻辑像素）。跟随画布的网格档位（5 / 10 / 20）；
+    /// 粗网格按 step * 5 推，保证任何档位下都是 5×5 个小格一块。
+    int gridStep = grid::kDefaultStep;
     bool showPinNames = false;
     bool showLabels = true;
     bool drawWireHandles = false;
@@ -101,7 +104,7 @@ public:
               const RenderOptions& opts) const;
 
 private:
-    void DrawGrid(wxGraphicsContext* gc, const ViewInfo& view) const;
+    void DrawGrid(wxGraphicsContext* gc, const ViewInfo& view, const RenderOptions& opts) const;
     void DrawWires(wxGraphicsContext* gc, const CircuitSheet& sheet, const ViewInfo& view,
                    const RenderOptions& opts) const;
     void DrawComponents(wxGraphicsContext* gc, const CircuitSheet& sheet, const ViewInfo& view,

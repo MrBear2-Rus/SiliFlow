@@ -43,6 +43,9 @@ public:
     /// 删除指定图纸（至少保留一张）
     void CloseSheetByName(const wxString& name);
 
+    /// 当前所有已创建的画布页（偏好设置要一次性写回全部画布）。
+    std::vector<CanvasPanel*> AllCanvases() const;
+
 private:
     void OnPageChanged(wxAuiNotebookEvent& event);
     void OnPageClose(wxAuiNotebookEvent& event);

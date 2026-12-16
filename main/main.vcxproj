@@ -30,6 +30,8 @@
     <ClCompile Include="core\Library.cpp" />
     <ClCompile Include="core\Project.cpp" />
     <ClCompile Include="core\Command.cpp" />
+    <ClCompile Include="core\Align.cpp" />
+    <ClCompile Include="core\AppSettings.cpp" />
     <ClCompile Include="core\Clipboard.cpp" />
     <ClCompile Include="core\SelfCheck.cpp" />
     <ClCompile Include="core\TextConv.cpp" />
@@ -55,6 +57,8 @@
     <ClCompile Include="app\AppContext.cpp" />
     <ClCompile Include="app\MainMenuBar.cpp" />
     <ClCompile Include="app\MainFrame.cpp" />
+    <ClCompile Include="app\Preferences.cpp" />
+    <ClCompile Include="app\PreferencesDialog.cpp" />
     <!-- L1 3rd -->
     <ClCompile Include="..\3rd\vcd\vcd.cpp" />
   </ItemGroup>
@@ -70,6 +74,8 @@
     <ClInclude Include="core\Library.h" />
     <ClInclude Include="core\Project.h" />
     <ClInclude Include="core\Command.h" />
+    <ClInclude Include="core\Align.h" />
+    <ClInclude Include="core\AppSettings.h" />
     <ClInclude Include="core\Clipboard.h" />
     <ClInclude Include="core\SelfCheck.h" />
     <ClInclude Include="core\TextConv.h" />
@@ -96,6 +102,8 @@
     <ClInclude Include="app\AppContext.h" />
     <ClInclude Include="app\MainMenuBar.h" />
     <ClInclude Include="app\MainFrame.h" />
+    <ClInclude Include="app\Preferences.h" />
+    <ClInclude Include="app\PreferencesDialog.h" />
     <!-- L1 3rd -->
     <ClInclude Include="..\3rd\vcd\vcd.h" />
     <ClInclude Include="GlobalConfig.props" />

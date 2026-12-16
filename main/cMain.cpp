@@ -69,6 +69,11 @@ public:
         // 必须排在所有中文字面量之前：把 wxString 的窄字符转换切成 UTF-8。
         sf::UseUtf8NarrowStrings();
 
+        // 偏好设置的存储位置（wxConfig 的默认位置据此生成）。
+        // 必须在读取配置之前设定，否则会写到 wx 的默认 vendor 名下。
+        SetVendorName("SiliFlow");
+        SetAppName("SiliFlow");
+
         if (!wxApp::OnInit())
             return false;
 

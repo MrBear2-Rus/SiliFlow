@@ -89,10 +89,25 @@ public:
     void MirrorSelection();
     void NudgeSelection(const Point& delta);
 
+    /// 批量对齐：基于选中元件的包围盒算偏移，整批移动。
+    /// 少于 2 个元件时什么都不做；整批移动只记一步撤销。
+    void AlignSelection(AlignMode mode);
+    /// 批量分布：水平 / 垂直等距，首尾不动。
+    /// 少于 3 个元件时什么都不做（中间没有可分配的对象）。
+    void DistributeSelection(DistributeMode mode);
+
+    /// 批量重编当前图纸的默认标签（U1 U2 … / input1 input2 …）。
+    /// 用户手改过的标签不动；整张图纸只记一步撤销。返回改动个数。
+    int RenumberLabels();
+
     /// 属性面板下发的元件属性修改（自带事务）
     void ApplyComponentProperty(int compId, const wxString& prop, const wxString& value);
     /// 属性面板下发的导线属性修改（自带事务）
     void ApplyWireProperty(int wireId, const wxString& prop, const wxString& value);
+
+    /// 批量修改当前选中元件的属性（多选页只用于 width）。
+    /// 整批只记一步撤销；没有选中或没有实际改动时不留空事务。返回改动个数。
+    int ApplySelectionProperty(const wxString& prop, const wxString& value);
 
     // ---- 剪贴板（系统剪贴板在 app/ 层，这里只收发 JSON 片段）----
     /// 把当前选中集序列化为片段 JSON 字符串；无选中返回空串。

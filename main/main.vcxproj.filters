@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="core">
@@ -47,6 +47,12 @@
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="core\Command.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="core\Align.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="core\AppSettings.cpp">
       <Filter>core</Filter>
     </ClCompile>
     <ClCompile Include="core\Clipboard.cpp">
@@ -106,6 +112,12 @@
     <ClCompile Include="app\MainFrame.cpp">
       <Filter>app</Filter>
     </ClCompile>
+    <ClCompile Include="app\Preferences.cpp">
+      <Filter>app</Filter>
+    </ClCompile>
+    <ClCompile Include="app\PreferencesDialog.cpp">
+      <Filter>app</Filter>
+    </ClCompile>
     <ClCompile Include="..\3rd\vcd\vcd.cpp">
       <Filter>3rd</Filter>
     </ClCompile>
@@ -142,6 +154,12 @@
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Command.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Align.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\AppSettings.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\Clipboard.h">
@@ -202,6 +220,12 @@
       <Filter>app</Filter>
     </ClInclude>
     <ClInclude Include="app\MainFrame.h">
+      <Filter>app</Filter>
+    </ClInclude>
+    <ClInclude Include="app\Preferences.h">
+      <Filter>app</Filter>
+    </ClInclude>
+    <ClInclude Include="app\PreferencesDialog.h">
       <Filter>app</Filter>
     </ClInclude>
     <ClInclude Include="..\3rd\vcd\vcd.h">

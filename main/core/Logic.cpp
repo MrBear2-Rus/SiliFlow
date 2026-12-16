@@ -159,6 +159,16 @@ LogicVector LogicVector::FromText(const wxString& bits, int width)
             s = LogicSignal::Z;
         v.SetBit(i, s);
     }
+
+    // 文本比目标位宽短时，用最高位「符号扩展」补齐。
+    // 例：FromText("1", 4) → 1111，FromText("0", 4) → 0000。
+    // 不补的话高位会保持默认的 Z，设「强制高电平」会得到 ZZZ1 —— 那不是用户想要的意思。
+    if (n > 0 && n < w)
+    {
+        const LogicSignal top = v.Bit(n - 1);
+        for (int i = n; i < w; ++i) v.SetBit(i, top);
+    }
+
     return v;
 }
 

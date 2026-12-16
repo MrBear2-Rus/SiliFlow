@@ -17,8 +17,6 @@ namespace sf
 namespace
 {
 
-constexpr int kGridStep = grid::kFine;      // 10
-constexpr int kGridMajor = grid::kCoarse;   // 50
 constexpr int kMaxGridLines = 600;          // 超过就不画细网格，避免卡顿
 
 /// 画布文字统一走 ui::Font（跨平台字体回退在那一处处理）。
@@ -49,7 +47,7 @@ void CanvasRenderer::Draw(wxGraphicsContext* gc, const CircuitSheet& sheet, cons
     gc->Translate(view.offset.x, view.offset.y);
     gc->Scale(view.scale, view.scale);
 
-    if (opts.showGrid) DrawGrid(gc, view);
+    if (opts.showGrid) DrawGrid(gc, view, opts);
 
     DrawWires(gc, sheet, view, opts);
     DrawComponents(gc, sheet, view, opts);
@@ -125,9 +123,10 @@ void CanvasRenderer::DrawChrome(wxGraphicsContext* gc, const ViewInfo& view) con
 // -----------------------------------------------------------------------------
 //  网格
 // -----------------------------------------------------------------------------
-void CanvasRenderer::DrawGrid(wxGraphicsContext* gc, const ViewInfo& view) const
+void CanvasRenderer::DrawGrid(wxGraphicsContext* gc, const ViewInfo& view, const RenderOptions& opts) const
 {
     const Rect vis = view.VisibleCanvasRect();
+    const int step = (opts.gridStep > 0) ? opts.gridStep : grid::kDefaultStep;
     gc->SetPen(*wxTRANSPARENT_PEN);
     gc->SetBrush(*wxTRANSPARENT_BRUSH);
 
@@ -158,9 +157,9 @@ void CanvasRenderer::DrawGrid(wxGraphicsContext* gc, const ViewInfo& view) const
     };
 
     // 细网格：缩得太小时不画
-    if (view.scale >= 0.5) drawLines(kGridStep, palette::kGrid);
-    // 粗网格始终画
-    drawLines(kGridMajor, palette::kGridMajor);
+    if (view.scale >= 0.5) drawLines(step, palette::kGrid);
+    // 粗网格始终画：每 5 个小格一条，任何档位下都是 5×5 一块
+    drawLines(step * 5, palette::kGridMajor);
 }
 
 // -----------------------------------------------------------------------------

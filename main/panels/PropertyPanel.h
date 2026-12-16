@@ -52,6 +52,9 @@ private:
     /// 当前属性表正在展示的对象
     int m_componentId = -1;
     int m_wireId = -1;
+
+    /// 多选页：只有「位宽」是可编辑的，其它属性不开放批量修改
+    bool m_multiMode = false;
 };
 
 }  // namespace sf

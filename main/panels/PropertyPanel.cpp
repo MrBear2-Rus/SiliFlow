@@ -40,7 +40,6 @@ PropertyPanel::PropertyPanel(wxWindow* parent, Services* services, wxWindowID id
                                  ui::Button::Style::Text, "把选中元件左右镜像");
     m_deleteBtn = new ui::Button(this, wxID_ANY, ui::Glyph::None, "删除",
                                  ui::Button::Style::Text, "删除选中对象", true);
-
     // 动作走 Services 的命令回调（和原来的按钮事件同一条路径），完成后按新选中刷新属性表。
     m_rotateBtn->SetOnClick([this] { if (m_services != nullptr) m_services->Rotate(); RefreshFromSelection(); });
     m_mirrorBtn->SetOnClick([this] { if (m_services != nullptr) m_services->Mirror(); RefreshFromSelection(); });
@@ -95,6 +94,7 @@ void PropertyPanel::BuildEmpty()
 {
     m_componentId = -1;
     m_wireId = -1;
+    m_multiMode = false;
 
     if (m_header != nullptr) m_header->SetTitle("未选中对象");
 
@@ -122,6 +122,7 @@ void PropertyPanel::BuildSingleComponent(int compId)
 
     m_componentId = compId;
     m_wireId = -1;
+    m_multiMode = false;
 
     const wxString typeName = (comp->def != nullptr) ? comp->def->name : comp->defType;
     if (m_header != nullptr) m_header->SetTitle(wxString::Format("元件：%s", typeName));
@@ -163,7 +164,7 @@ void PropertyPanel::BuildSingleComponent(int compId)
         m_grid->Append(new wxPropertyCategory("仿真"));
 
         wxPGProperty* cur = m_grid->Append(
-            new wxStringProperty("当前电平", wxPG_LABEL, LogicSignalName(eng.PinSignal(comp->id, 0))));
+            new wxStringProperty("当前电平", wxPG_LABEL, eng.PinValue(comp->id, 0).ToText()));
         cur->ChangeFlag(wxPG_PROP_READONLY, true);
 
         if (eng.IsToggleable(comp->id))
@@ -217,6 +218,7 @@ void PropertyPanel::BuildSingleWire(int wireId)
 
     m_componentId = -1;
     m_wireId = wireId;
+    m_multiMode = false;
 
     if (m_header != nullptr) m_header->SetTitle(wxString::Format("导线：#%d", wire->id));
 
@@ -262,14 +264,55 @@ void PropertyPanel::BuildMulti(size_t compCount, size_t wireCount)
 {
     m_componentId = -1;
     m_wireId = -1;
+    m_multiMode = true;  // 多选页：只有「位宽」这一项走批量编辑
 
     if (m_header != nullptr)
         m_header->SetTitle(wxString::Format("多选：%zu 个元件 / %zu 根导线", compCount, wireCount));
 
     m_grid->Freeze();
     m_grid->Clear();
+
     m_grid->Append(new wxPropertyCategory("多选"));
-    m_grid->Append(new wxStringProperty("说明", wxPG_LABEL, "使用下方按钮批量操作，或单选查看详细属性"));
+
+    if (compCount > 0)
+    {
+        // 位宽：显示选中元件的共有值（都一样就显示它，不一样就留空）。
+        // 留空 = 不修改；填入 1..32 应用到全部选中元件。
+        int commonWidth = 0;  // 0 = 各元件不一致
+        bool first = true;
+        if (m_services != nullptr && m_services->project != nullptr)
+        {
+            if (CircuitSheet* sheet = m_services->project->Active())
+            {
+                for (ComponentInstance* c : sheet->SelectedComponents())
+                {
+                    if (c == nullptr) continue;
+                    if (first)
+                    {
+                        commonWidth = c->width;
+                        first = false;
+                    }
+                    else if (c->width != commonWidth)
+                    {
+                        commonWidth = 0;
+                        break;
+                    }
+                }
+            }
+        }
+
+        wxPGProperty* widthProp = m_grid->Append(new wxStringProperty(
+            "位宽", "multi_width",
+            commonWidth > 0 ? wxString::Format("%d", commonWidth) : wxString()));
+        widthProp->SetHelpString("留空表示不修改；1..32 应用到全部选中元件");
+    }
+    else
+    {
+        wxPGProperty* info = m_grid->Append(
+            new wxStringProperty("说明", wxPG_LABEL, "只选中了导线，没有可批量修改的属性"));
+        info->ChangeFlag(wxPG_PROP_READONLY, true);
+    }
+
     m_grid->Thaw();
 
     if (m_rotateBtn) m_rotateBtn->Enable(compCount > 0);
@@ -286,6 +329,28 @@ void PropertyPanel::OnPropertyChanged(wxPropertyGridEvent& event)
 
     const wxString name = event.GetPropertyName();
     wxString value = event.GetPropertyValue().GetString();
+
+    // ---- 多选页：只有位宽可编辑 ----
+    if (m_multiMode)
+    {
+        if (name != "multi_width") return;
+
+        value.Trim();
+        if (value.IsEmpty()) return;  // 留空 = 不修改
+
+        long w = 0;
+        if (!value.ToLong(&w))
+        {
+            m_services->Log("位宽必须是 1..32 的整数。");
+            return;
+        }
+
+        const int clamped = std::clamp(static_cast<int>(w), 1, kMaxBusWidth);
+        const int changed = m_services->EditSelectionCount("width", wxString::Format("%d", clamped));
+        if (changed > 0)
+            m_services->Log(wxString::Format("已批量修改 %d 个元件的位宽为 %d。", changed, clamped));
+        return;
+    }
 
     // 枚举属性交上来的是序号，翻译回四值逻辑的 0/1/X/Z
     if (name == "signal")
