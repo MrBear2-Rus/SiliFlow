@@ -294,8 +294,9 @@ void CanvasRenderer::DrawOneComponent(wxGraphicsContext* gc, const ComponentInst
         }
     }
 
-    // 拨动开关：合上时给本体填一层淡绿
-    if (!preview && opts.sim != nullptr && comp.def != nullptr && comp.def->kind == "switch" &&
+    // 拨动开关 / 瞬时按钮：为 1 时给本体填一层淡绿（开关=合上，按钮=按下）
+    if (!preview && opts.sim != nullptr && comp.def != nullptr &&
+        (comp.def->kind == "switch" || comp.def->kind == "button") &&
         opts.sim->PinSignal(comp.id, 0) == LogicSignal::One)
     {
         for (const Shape& s : comp.xShapes)
@@ -317,7 +318,7 @@ void CanvasRenderer::DrawOneComponent(wxGraphicsContext* gc, const ComponentInst
     {
         const wxString& kind = comp.def->kind;
 
-        if (kind == "probe")
+        if (kind == "probe" || kind == "buspin")
         {
             const LogicVector v = opts.sim->PinValue(comp.id, 0);
             const wxString text = v.ToDisplay();
@@ -357,7 +358,8 @@ void CanvasRenderer::DrawOneComponent(wxGraphicsContext* gc, const ComponentInst
                                      {Point(10, 50), Point(10, 74)}, {Point(10, 20), Point(10, 44)},
                                      {Point(12, 49), Point(48, 49)}};
 
-                gc->SetPen(wxPen(palette::kLogicX, 3));
+                // 点亮的段用「1」的绿色；红色(kLogicX)留给不定/错误，别混用。
+                gc->SetPen(wxPen(palette::kLogicOne, 3));
                 for (int i = 0; i < 7; ++i)
                 {
                     if ((mask & (1u << i)) == 0) continue;

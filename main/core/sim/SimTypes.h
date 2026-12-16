@@ -84,6 +84,7 @@ enum class EvalKind
     InputPort,   ///< 可翻转的输入端口
     Clock,       ///< 时钟源（电平由引擎按 tick 驱动）
     Switch,      ///< 可保持的拨动开关（和输入端口同属驱动源）
+    Button,      ///< 瞬时按钮（按住为 1，松开为 0）
     Tunnel,      ///< 命名隧道（网络别名，建网时已合流，求值时不做事）
     Splitter,    ///< 位分离器（本期 1 位透传）
     Mux,         ///< 二选一
@@ -98,7 +99,8 @@ enum class EvalKind
     Counter,     ///< 计数器（上升沿 +1）
     Probe,       ///< 探针（只显示，不驱动）
     SevenSeg,    ///< 七段数码管（4 位十六进制输入）
-    HexDisplay   ///< 十六进制显示（4 位输入）
+    HexDisplay,  ///< 十六进制显示（4 位输入）
+    BusPin       ///< 总线引脚（同宽透传，作总线上的命名测试点）
 };
 
 wxString EvalKindName(EvalKind k);

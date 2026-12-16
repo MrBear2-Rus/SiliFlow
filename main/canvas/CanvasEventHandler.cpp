@@ -209,12 +209,39 @@ void CanvasEventHandler::OnLeftUp(wxMouseEvent& event)
 
     if (sheet == nullptr) return;
 
+    // 瞬时按钮：无论后面走哪条路径，松开都要把电平放回 0（不进撤销栈）。
+    int releasedButtonId = -1;
+    if (m_buttonPressedId >= 0)
+    {
+        releasedButtonId = m_buttonPressedId;
+        m_buttonPressedId = -1;
+        if (Services* svc = m_panel->GetServices())
+            if (svc->sim != nullptr) svc->sim->ClearForced(releasedButtonId);
+    }
+
     const Point snapped = SnappedPoint(event);
     const Point rawCanvas = DeviceToCanvas(event);
 
     switch (m_panel->Tools().Tool())
     {
     case ToolType::Select:
+        // 瞬时按钮：松开时若几乎没移动，就是一次「点按」，作废按下时开的移动事务。
+        if (releasedButtonId >= 0)
+        {
+            const int bdx = rawCanvas.x - m_pressCanvasPos.x;
+            const int bdy = rawCanvas.y - m_pressCanvasPos.y;
+            if (bdx * bdx + bdy * bdy <= 9)
+            {
+                m_dragSelecting = false;
+                m_movingComponents.clear();
+                m_movingWires.clear();
+                m_panel->Tools().SetSelect(SelectState::Idle);
+                AbandonTransaction();
+                m_panel->NotifySelectionChanged();
+                return;
+            }
+        }
+
         // 「单击」而不是拖动：命中输入端口就翻转电平。
         // 这条必须排在拖动提交前面 —— 翻转电平不进撤销栈，所以按下的那笔事务要作废。
         if (m_clickToggleCompId >= 0)
@@ -374,8 +401,21 @@ void CanvasEventHandler::HandleSelectDown(const Point& canvasPos, bool shift)
         if (comp != nullptr && !shift)
         {
             Services* svc = m_panel->GetServices();
-            if (svc != nullptr && svc->sim != nullptr && svc->sim->IsToggleable(comp->id))
+
+            // 瞬时按钮：按下立即置 1（电平不进撤销栈），松开时由 OnLeftUp 复位。
+            // 不并入 m_clickToggleCompId —— 那是「保持型」的翻转路径。
+            if (comp->def != nullptr && comp->def->kind == "button" && svc != nullptr && svc->sim != nullptr)
+            {
+                int w = comp->pins.empty() ? 1 : comp->pins[0].width;
+                if (w < 1) w = 1;
+                svc->sim->SetForced(comp->id, LogicVector(w, LogicSignal::One));
+                m_buttonPressedId = comp->id;
+                m_panel->Refresh(false);  // 按下立即反馈（不等松开）
+            }
+            else if (svc != nullptr && svc->sim != nullptr && svc->sim->IsToggleable(comp->id))
+            {
                 m_clickToggleCompId = comp->id;
+            }
         }
         m_pressCanvasPos = canvasPos;
 

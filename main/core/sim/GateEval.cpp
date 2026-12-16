@@ -26,6 +26,7 @@ EvalKind KindOf(const ComponentDef& def)
     if (def.kind == "const")    return EvalKind::Constant;
     if (def.kind == "clock")    return EvalKind::Clock;
     if (def.kind == "switch")   return EvalKind::Switch;
+    if (def.kind == "button")   return EvalKind::Button;
     if (def.kind == "dff")      return EvalKind::Dff;
     if (def.kind == "dffe")     return EvalKind::Dffe;
     if (def.kind == "register") return EvalKind::Register;
@@ -33,6 +34,7 @@ EvalKind KindOf(const ComponentDef& def)
     if (def.kind == "probe")    return EvalKind::Probe;
     if (def.kind == "7seg")     return EvalKind::SevenSeg;
     if (def.kind == "hex")      return EvalKind::HexDisplay;
+    if (def.kind == "buspin")   return EvalKind::BusPin;
     if (def.kind == "decoder")  return EvalKind::Decoder;
     if (def.kind == "comparator") return EvalKind::Comparator;
     if (def.kind == "addsub")   return EvalKind::AddSub;
@@ -112,7 +114,8 @@ CompEval MakeCompEval(const ComponentInstance& inst)
     }
 
     e.isSource = (e.kind == EvalKind::Constant || e.kind == EvalKind::InputPort ||
-                  e.kind == EvalKind::Clock || e.kind == EvalKind::Switch);
+                  e.kind == EvalKind::Clock || e.kind == EvalKind::Switch ||
+                  e.kind == EvalKind::Button);
 
     // 「没有仿真行为」只针对真正没定义的元件：led / output 端口 / 探针 / 数码管
     // 都是纯显示，不驱动是设计如此，不该报警。
@@ -386,6 +389,13 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
         break;
     }
 
+    case EvalKind::BusPin:
+    {
+        // 同宽透传：Y = A。位宽由 set() 按输出引脚夹齐。
+        set(0, in(0));
+        break;
+    }
+
     case EvalKind::Splitter:
     {
         const LogicVector v = in(0);
@@ -429,7 +439,7 @@ void EvalComponent(const ComponentInstance& inst, const CompEval& e,
     }
 
     default:
-        // None / Constant / Clock / Switch / Tunnel / Probe / 7seg / hex：
+        // None / Constant / Clock / Switch / Button / Tunnel / Probe / 7seg / hex：
         // 驱动值由引擎喂或只做显示，这里不动。
         break;
     }
