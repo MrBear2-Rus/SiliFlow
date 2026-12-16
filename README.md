@@ -11,7 +11,7 @@
 - 导线：Z 形布线、引脚吸附、控制点拖拽、四值逻辑着色（0/1/X/Z）
 - **组合逻辑实时仿真（S1）**：改一处电路立刻看到电平；单击输入端口 / 拨动开关翻转；组合环与驱动冲突判 `X`
 - **五步时序仿真（S2）**：时钟置高 → 组合求值 → 上升沿统一锁存 → 时钟置低 → 再求值；D 触发器 / 带使能触发器 / 寄存器 / 计数器可用，单步与自动节拍都能跑
-- **真值表（S3）**：对 input / output 端口穷举组合，出表并可导出 CSV；用独立引擎副本求值，不动当前仿真状态
+- **真值表（S3）**：对 input / output 端口穷举组合，出表并可导出 UTF-8 CSV；用独立引擎副本求值。当前上限为 12 个输入位，修改电路或切换图纸后需重新生成。含时序元件时显示上电初值
 - 快照式撤销/重做（图纸级 JSON 前后快照）
 - 工程序列化（`.sfproj`，纯 JSON）、并查集网络推导、层次树定位
 - 编辑：剪切、复制、粘贴、原地克隆、自动编号、对齐和分布；网格和吸附可在偏好设置中调整。
@@ -63,7 +63,7 @@ SiliFlow-2026/
     │   Types / Json / Shape / Component / Wire / Circuit / Library
     │   Project / Command / Services / TextConv
     │   Align / AppSettings / Clipboard / Recovery（编辑与工程恢复）
-    │   SelfCheck（--selfcheck 的 217 项断言）
+    │   SelfCheck（--selfcheck 的 223 项断言）
     ├── core/sim/                L2 仿真内核
     │   SimTypes（四值运算）/ GateEval（按 gate·kind 分派、时序锁存）
     │   SimEngine（五步 tick）/ TruthTable（S3 真值表，独立副本求值）
@@ -122,13 +122,13 @@ https://www.wxwidgets.org/downloads/
 1. 双击 `SiliFlow.sln` 用 VS2026 打开
 2. 选 `main` 项目 + 配置 `Debug | x64`
 3. `Ctrl+Shift+B`
-4. 产物在 `bin\x64\Debug\SiliFlow.exe`，同目录会有 wxWidgets DLL，可双击运行
+4. Debug x64 默认产物为 `bin\x64\Debug\main.exe`，运行时保留同目录的 wxWidgets DLL。Release x64 需要 wxWidgets 3.2.9 的 x64 Release 头文件、导入库及 DLL。
 
 ## 命令行
 
 ```cmd
-SiliFlow.exe                 启动 GUI
-SiliFlow.exe --selfcheck     只跑 core 数据层自检，打印结果后退出（不建窗口）
+main.exe                     启动 GUI
+main.exe --selfcheck     只跑 core 数据层自检，打印结果后退出（不建窗口）
 ```
 
 自检结果同时写一份 `selfcheck.log` 到 exe 同目录（GUI 子系统程序从终端重定向
